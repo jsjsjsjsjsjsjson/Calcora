@@ -1,12 +1,12 @@
 package dev.libchara.calcora.engine
 
 /**
- * Plain-text accessibility/export fallback. The visual editor uses [MathNode]
- * and performs real 2-D layout; importantly, this class no longer pretends a
- * slash is a fraction by replacing it with a division glyph.
+ * Plain-text accessibility/export formatter for [MathNode] trees.
  */
 object NaturalMathFormatter {
-    fun format(input: String): String = flatten(NaturalMath.parse(input))
+    fun format(input: String): String = formatNode(NaturalMath.parse(input))
+
+    fun formatNode(node: MathNode): String = flatten(node)
 
     private fun flatten(node: MathNode): String = when (node) {
         is MathNode.Text -> node.value
@@ -30,7 +30,7 @@ object NaturalMathFormatter {
             node.variable?.let { append('d').append('(').append(flatten(it)).append(')') }
         }
         is MathNode.Summation -> buildString {
-            append('∑')
+            append(if (node.isProduct) '∏' else '∑')
             if (node.index != null || node.lower != null) {
                 append("_(")
                 node.index?.let { append(flatten(it)) }
@@ -72,5 +72,13 @@ object NaturalMathFormatter {
         is MathNode.Matrix -> node.rows.joinToString(prefix = "[", postfix = "]") { cells ->
             cells.joinToString(prefix = "[", postfix = "]") { flatten(it) }
         }
+        is MathNode.Overline -> "conj(${flatten(node.content)})"
+        is MathNode.Binom -> "C(${flatten(node.top)},${flatten(node.bottom)})"
+        is MathNode.Piecewise -> node.cases.joinToString(prefix = "{", postfix = "}", separator = "; ") { c ->
+            if (c.condition != null) "${flatten(c.value)} if ${flatten(c.condition)}"
+            else "${flatten(c.value)} otherwise"
+        }
+        is MathNode.Placeholder -> "□"
+        is MathNode.Slot -> flatten(node.content)
     }
 }

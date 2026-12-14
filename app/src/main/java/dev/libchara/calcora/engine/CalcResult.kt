@@ -6,6 +6,8 @@ data class CalcResult(
     val numeric: String = "",
     val latex: String = "",
     val numericLatex: String = "",
+    val astJson: String = "",
+    val numericAstJson: String = "",
     val error: String? = null,
     val mode: EvalMode = EvalMode.Auto,
     val backend: String = "native",

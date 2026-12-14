@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">Calcora</string>
     <string name="tab_calc">计算</string>
+    <string name="tab_graph">绘图</string>
     <string name="tab_term">终端</string>
     <string name="tab_help">帮助</string>
     <string name="tab_hist">历史</string>
@@ -21,6 +22,15 @@
     <string name="btn_reset">重置</string>
     <string name="btn_grid">网格</string>
     <string name="btn_no_grid">无网格</string>
+    <string name="btn_trace">追踪</string>
+    <string name="btn_fit">自适应</string>
+    <string name="btn_aspect_equal">1:1</string>
+    <string name="btn_aspect_auto">自动比</string>
+    <string name="plot_empty">无可绘制数据</string>
+    <string name="graph_exprs">表达式</string>
+    <string name="graph_add_hint">输入 f(x) 或绘图指令，如 sin(x)</string>
+    <string name="graph_plot_btn">绘制</string>
+    <string name="graph_empty_hint">在上方输入表达式，或点击预设示例开始绘图</string>
     <string name="btn_back">返回</string>
     <string name="help_title">帮助</string>
     <string name="help_search_hint">搜索命令…</string>
@@ -51,6 +61,10 @@
     <string name="help_category_statistics_desc">统计量与概率分布</string>
     <string name="help_category_lists">列表与序列</string>
     <string name="help_category_lists_desc">创建、筛选并变换集合</string>
+    <string name="help_category_number_theory">数论与整除</string>
+    <string name="help_category_number_theory_desc">素数分解、最大公约数与模运算</string>
+    <string name="help_category_complex">复数与特殊函数</string>
+    <string name="help_category_complex_desc">复数运算、三角变换与取整函数</string>
     <string name="help_desc">描述</string>
     <string name="help_related">相关函数</string>
     <string name="help_examples">示例</string>

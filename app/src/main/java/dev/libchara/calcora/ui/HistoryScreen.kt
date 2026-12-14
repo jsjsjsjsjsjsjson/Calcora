@@ -88,9 +88,11 @@ fun HistoryScreen(
                                 }
                             }
                             if (!item.isPlot) {
+                                val hasAst = item.astJson.isNotBlank()
                                 NaturalMathView(
-                                    source = item.latex.ifBlank { item.result },
-                                    sourceKind = if (item.latex.isBlank()) MathSource.Xcas else MathSource.Latex,
+                                    source = if (hasAst) item.result else item.latex.ifBlank { item.result },
+                                    sourceKind = if (!hasAst && item.latex.isNotBlank()) MathSource.Latex else MathSource.Xcas,
+                                    astJson = item.astJson,
                                     modifier = Modifier.fillMaxWidth(), fontSize = 18f, color = colors.primary
                                 )
                             }

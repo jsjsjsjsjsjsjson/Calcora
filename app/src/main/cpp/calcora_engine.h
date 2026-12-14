@@ -13,6 +13,7 @@ extern "C" {
  */
 void calcora_engine_init(void);
 const char *calcora_engine_evaluate(const char *expr, const char *mode);
+const char *calcora_engine_parse_ast(const char *expr);
 const char *calcora_engine_plot_sample(
     const char *expr,
     const char *variable,

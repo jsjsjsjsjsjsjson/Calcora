@@ -17,41 +17,64 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.libchara.calcora.R
+import dev.libchara.calcora.engine.EditCursor
+import dev.libchara.calcora.engine.MathAstCodec
+import dev.libchara.calcora.engine.MathEditorState
 import dev.libchara.calcora.engine.MathNode
 import dev.libchara.calcora.engine.MathSource
 import dev.libchara.calcora.engine.NaturalMath
-import dev.libchara.calcora.engine.NaturalMathEditing
+import kotlinx.coroutines.delay
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.PI
 import kotlin.math.sin
 
-/** A genuine 2-D math editor: the backing value remains lossless Xcas text. */
+private const val IME_SENTINEL = "  "
+
+/**
+ * Genuine 2-D structured math editor (HP Prime / Casio ClassWiz style).
+ * Operates directly on [MathEditorState] with explicit slot carets and
+ * interactive empty placeholder boxes (`□`).
+ */
 @Composable
 fun NaturalMathEditor(
-    value: TextFieldValue,
-    onValueChange: (TextFieldValue) -> Unit,
+    state: MathEditorState,
+    onStateChange: (MathEditorState) -> Unit,
     modifier: Modifier = Modifier,
     fontSize: Float = 25f,
     syntaxHighlighting: Boolean = true,
@@ -62,59 +85,165 @@ fun NaturalMathEditor(
     val context = LocalContext.current
     val fontPx = with(density) { fontSize.sp.toPx() }
     val mathTypeface = remember(context) { context.resources.getFont(R.font.ibm_3270_regular) }
-    val layout = remember(value.text, fontPx, colors.onSurface, colors.primary, colors.secondary, syntaxHighlighting, mathTypeface) {
+
+    val (renderTree, slotPaths) = remember(state.root, state.cursor.path) {
+        state.toRenderTree()
+    }
+    val layout = remember(renderTree, fontPx, colors.onSurface, colors.primary, colors.secondary, syntaxHighlighting, mathTypeface) {
         MathTypesetter(
             colors.onSurface,
             if (syntaxHighlighting) colors.primary else colors.onSurface,
             if (syntaxHighlighting) colors.secondary else colors.onSurface,
             mathTypeface
-        ).layout(
-            NaturalMath.parse(value.text), fontPx
-        )
+        ).layout(renderTree, fontPx)
     }
+
     val focusRequester = remember { FocusRequester() }
     val scroll = rememberScrollState()
     val horizontalPaddingPx = with(density) { 10.dp.toPx() }
     val contentWidth = with(density) { (layout.width + horizontalPaddingPx * 2).toDp() }.coerceAtLeast(1.dp)
-    val contentHeight = with(density) { (layout.height + 12.dp.toPx()).toDp() }.coerceAtLeast(52.dp)
+    val contentHeight = with(density) { (layout.height + 14.dp.toPx()).toDp() }.coerceAtLeast(56.dp)
 
-    LaunchedEffect(value.selection.end, layout.width) {
-        val caret = layout.carets.minByOrNull { abs(it.offset - value.selection.end) }
-        if (caret != null) scroll.animateScrollTo((caret.x - 160f).coerceAtLeast(0f).toInt())
+    val activeSlotId = remember(slotPaths, state.cursor.path) {
+        slotPaths.entries.firstOrNull { it.value == state.cursor.path }?.key ?: 1
+    }
+    val activeCaret = remember(layout.slotCarets, activeSlotId, state.cursor.index) {
+        layout.slotCarets
+            .filter { it.slotId == activeSlotId }
+            .minByOrNull { abs(it.index - state.cursor.index) }
     }
 
-    Box(modifier = modifier.height(contentHeight), contentAlignment = Alignment.CenterEnd) {
+    var cursorAlpha by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(state.cursor, state.root) {
+        cursorAlpha = 1f
+        while (true) {
+            delay(530)
+            cursorAlpha = if (cursorAlpha > 0.5f) 0.15f else 1f
+        }
+    }
+
+    LaunchedEffect(activeCaret?.x, layout.width) {
+        if (activeCaret != null) {
+            scroll.animateScrollTo((activeCaret.x - 160f).coerceAtLeast(0f).toInt())
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .height(contentHeight)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionLeft -> { onStateChange(state.moveLeft()); true }
+                    Key.DirectionRight -> { onStateChange(state.moveRight()); true }
+                    Key.DirectionUp -> { onStateChange(state.moveUp()); true }
+                    Key.DirectionDown -> { onStateChange(state.moveDown()); true }
+                    Key.Backspace -> { onStateChange(state.backspace()); true }
+                    Key.Enter, Key.NumPadEnter -> { onDone(); true }
+                    Key.Tab -> {
+                        onStateChange(if (event.isShiftPressed) state.moveLeft() else state.moveRight())
+                        true
+                    }
+                    else -> false
+                }
+            },
+        contentAlignment = Alignment.CenterEnd
+    ) {
         Box(
-            Modifier.fillMaxWidth().height(contentHeight).horizontalScroll(scroll),
+            Modifier
+                .fillMaxWidth()
+                .height(contentHeight)
+                .horizontalScroll(scroll),
             contentAlignment = Alignment.CenterEnd
         ) {
             Canvas(
-                Modifier.width(contentWidth).height(contentHeight).pointerInput(layout, value.text) {
-                    detectTapGestures { point ->
-                        val local = Offset(point.x - horizontalPaddingPx, point.y - (size.height - layout.height) / 2f)
-                        val nearest = layout.carets.minByOrNull {
-                            abs(it.x - local.x) + if (local.y in it.top..it.bottom) 0f else 2f * minOf(abs(local.y - it.top), abs(local.y - it.bottom))
+                Modifier
+                    .width(contentWidth)
+                    .height(contentHeight)
+                    .pointerInput(layout, slotPaths) {
+                        detectTapGestures { point ->
+                            val local = Offset(
+                                point.x - horizontalPaddingPx,
+                                point.y - (size.height - layout.height) / 2f
+                            )
+                            val nearest = layout.slotCarets.minByOrNull { caret ->
+                                val dy = when {
+                                    local.y < caret.top -> caret.top - local.y
+                                    local.y > caret.bottom -> local.y - caret.bottom
+                                    else -> 0f
+                                }
+                                abs(caret.x - local.x) + dy * 2.5f
+                            }
+                            if (nearest != null) {
+                                val targetPath = slotPaths[nearest.slotId].orEmpty()
+                                onStateChange(state.moveCursorOnly(EditCursor(targetPath, nearest.index)))
+                            }
+                            focusRequester.requestFocus()
                         }
-                        onValueChange(value.copy(selection = TextRange(nearest?.offset ?: value.text.length), composition = null))
-                        focusRequester.requestFocus()
                     }
-                }
             ) {
                 val originX = horizontalPaddingPx
                 val originY = (size.height - layout.height) / 2f
-                val selectionStart = value.selection.min
-                val selectionEnd = value.selection.max
-                if (selectionStart != selectionEnd) {
-                    layout.carets.zipWithNext().forEach { (a, b) ->
-                        if (a.offset in selectionStart until selectionEnd) {
-                            drawRect(
-                                colors.primary.copy(alpha = 0.18f),
-                                topLeft = Offset(originX + a.x, originY + minOf(a.top, b.top)),
-                                size = androidx.compose.ui.geometry.Size(max(2f, b.x - a.x), max(a.bottom, b.bottom) - minOf(a.top, b.top))
-                            )
-                        }
+
+                // Subtle active nested slot tint (never on root empty screen to keep it clean)
+                layout.slotBoxes.firstOrNull { it.active && (slotPaths[it.slotId]?.isNotEmpty() == true) }?.let { box ->
+                    val pad = 3.dp.toPx()
+                    drawRoundRect(
+                        color = colors.primary.copy(alpha = 0.08f),
+                        topLeft = Offset(originX + box.x - pad, originY + box.y - pad * 0.5f),
+                        size = Size(box.width + pad * 2f, box.height + pad),
+                        cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                    )
+                }
+
+                // Selection highlight inside active slot
+                if (state.cursor.hasSelection) {
+                    val selStart = state.cursor.selectionMin
+                    val selEnd = state.cursor.selectionMax
+                    val startCaret = layout.slotCarets.firstOrNull { it.slotId == activeSlotId && it.index == selStart }
+                    val endCaret = layout.slotCarets.firstOrNull { it.slotId == activeSlotId && it.index == selEnd }
+                    if (startCaret != null && endCaret != null) {
+                        drawRect(
+                            colors.primary.copy(alpha = 0.22f),
+                            topLeft = Offset(originX + minOf(startCaret.x, endCaret.x), originY + minOf(startCaret.top, endCaret.top)),
+                            size = Size(max(2f, abs(endCaret.x - startCaret.x)), max(startCaret.bottom, endCaret.bottom) - minOf(startCaret.top, endCaret.top))
+                        )
                     }
                 }
+
+                // Empty slot placeholder boxes (□)
+                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
+                layout.placeholders.forEach { ph ->
+                    val inset = 2.dp.toPx()
+                    val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                    val topLeft = Offset(originX + ph.x + inset, originY + ph.y + inset)
+                    val boxSize = Size(max(4f, ph.width - inset * 2), max(4f, ph.height - inset * 2))
+                    if (ph.active) {
+                        drawRoundRect(
+                            color = colors.primary.copy(alpha = 0.14f),
+                            topLeft = topLeft,
+                            size = boxSize,
+                            cornerRadius = corner
+                        )
+                        drawRoundRect(
+                            color = colors.primary.copy(alpha = 0.85f),
+                            topLeft = topLeft,
+                            size = boxSize,
+                            cornerRadius = corner,
+                            style = Stroke(width = 1.6.dp.toPx())
+                        )
+                    } else {
+                        drawRoundRect(
+                            color = colors.onSurface.copy(alpha = 0.35f),
+                            topLeft = topLeft,
+                            size = boxSize,
+                            cornerRadius = corner,
+                            style = Stroke(width = 1.1.dp.toPx(), pathEffect = dashEffect)
+                        )
+                    }
+                }
+
+                // Math text & structural strokes
                 drawIntoCanvas { composeCanvas ->
                     val canvas = composeCanvas.nativeCanvas
                     layout.texts.forEach { item ->
@@ -126,47 +255,59 @@ fun NaturalMathEditor(
                         canvas.drawLine(originX + line.x1, originY + line.y1, originX + line.x2, originY + line.y2, line.paint)
                     }
                 }
-                if (value.selection.collapsed) {
-                    layout.carets.minByOrNull { abs(it.offset - value.selection.end) }?.let { caret ->
-                        drawLine(
-                            colors.primary,
-                            Offset(originX + caret.x, originY + caret.top),
-                            Offset(originX + caret.x, originY + caret.bottom),
-                            strokeWidth = 2.dp.toPx()
-                        )
-                    }
+
+                // Blinking caret
+                if (!state.cursor.hasSelection && activeCaret != null) {
+                    drawLine(
+                        colors.primary.copy(alpha = cursorAlpha),
+                        Offset(originX + activeCaret.x, originY + activeCaret.top),
+                        Offset(originX + activeCaret.x, originY + activeCaret.bottom),
+                        strokeWidth = 2.dp.toPx()
+                    )
                 }
             }
         }
-        // This one-pixel field owns the IME; all visible editing and hit testing is structural.
+
+        // Hidden 1-pixel IME bridge using a 2-space sentinel buffer so soft-keyboard
+        // typing, backspace, paste, and IME arrow swipes drive MathEditorState cleanly.
+        val sentinelValue = remember(state.root, state.cursor) {
+            TextFieldValue(IME_SENTINEL, selection = TextRange(1))
+        }
         BasicTextField(
-            value = value,
+            value = sentinelValue,
             onValueChange = { proposed ->
-                if (
-                    proposed.text == value.text && value.selection.collapsed && proposed.selection.collapsed &&
-                    abs(proposed.selection.start - value.selection.start) == 1
-                ) {
-                    val direction = if (proposed.selection.start > value.selection.start) 1 else -1
-                    val moved = NaturalMathEditing.moveHorizontally(value.text, value.selection.start, direction)
-                    onValueChange(value.copy(text = moved.text, selection = TextRange(moved.selectionStart), composition = null))
-                    return@BasicTextField
+                val text = proposed.text
+                when {
+                    text == IME_SENTINEL && proposed.selection.collapsed -> {
+                        when (proposed.selection.start) {
+                            0 -> onStateChange(state.moveLeft())
+                            2 -> onStateChange(state.moveRight())
+                        }
+                    }
+                    text.length < IME_SENTINEL.length -> {
+                        onStateChange(state.backspace())
+                    }
+                    text.length > IME_SENTINEL.length -> {
+                        val prefixLen = if (text.startsWith(" ")) 1 else 0
+                        val suffixLen = if (text.endsWith(" ") && text.length - prefixLen >= 1) 1 else 0
+                        val inserted = text.substring(prefixLen, (text.length - suffixLen).coerceAtLeast(prefixLen))
+                        if (inserted.isNotEmpty()) {
+                            onStateChange(state.insertText(inserted))
+                        }
+                    }
                 }
-                val adjusted = NaturalMathEditing.adjust(
-                    value.text, value.selection.start, value.selection.end,
-                    proposed.text, proposed.selection.start, proposed.selection.end
-                )
-                onValueChange(
-                    proposed.copy(
-                        text = adjusted.text,
-                        selection = TextRange(adjusted.selectionStart, adjusted.selectionEnd),
-                        composition = null
-                    )
-                )
             },
-            modifier = Modifier.size(1.dp).align(Alignment.BottomEnd).focusRequester(focusRequester),
+            modifier = Modifier
+                .size(1.dp)
+                .align(Alignment.BottomEnd)
+                .focusRequester(focusRequester),
             textStyle = TextStyle(color = Color.Transparent, fontSize = 1.sp),
             cursorBrush = SolidColor(Color.Transparent),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Uri,
+                autoCorrectEnabled = false,
+                imeAction = ImeAction.Done
+            ),
             keyboardActions = KeyboardActions(onDone = { onDone() }),
             singleLine = true
         )
@@ -178,12 +319,11 @@ fun NaturalMathView(
     source: String,
     modifier: Modifier = Modifier,
     sourceKind: MathSource = MathSource.Xcas,
+    astJson: String = "",
     fontSize: Float = 20f,
     color: Color = Color.Unspecified,
     minHeight: Dp = 34.dp
 ) {
-    // Keep pathological engine output from creating a Canvas wider than Compose can represent.
-    // Plot results are handled by PlotPreviewCard, but this also protects other very large values.
     val displaySource = remember(source) {
         if (source.length <= 2048) source else source.take(2048) + "…"
     }
@@ -192,9 +332,12 @@ fun NaturalMathView(
     val context = LocalContext.current
     val fontPx = with(density) { fontSize.sp.toPx() }
     val mathTypeface = remember(context) { context.resources.getFont(R.font.ibm_3270_regular) }
-    val layout = remember(displaySource, sourceKind, fontPx, resolvedColor, mathTypeface) {
+    val astNode = remember(astJson, displaySource, sourceKind) {
+        MathAstCodec.fromJson(astJson) ?: NaturalMath.parse(displaySource, sourceKind)
+    }
+    val layout = remember(astNode, fontPx, resolvedColor, mathTypeface) {
         MathTypesetter(resolvedColor, resolvedColor, resolvedColor, mathTypeface)
-            .layout(NaturalMath.parse(displaySource, sourceKind), fontPx)
+            .layout(astNode, fontPx)
     }
     val width = with(density) { (layout.width + 8.dp.toPx()).toDp() }.coerceAtLeast(1.dp)
     val height = with(density) { (layout.height + 8.dp.toPx()).toDp() }.coerceAtLeast(minHeight)
@@ -224,11 +367,26 @@ private data class MathLayout(
     val baseline: Float,
     val texts: List<DrawText>,
     val lines: List<DrawLine>,
-    val carets: List<Caret>
+    val placeholders: List<PlaceholderBox> = emptyList(),
+    val slotBoxes: List<SlotBox> = emptyList(),
+    val slotCarets: List<SlotCaret> = emptyList()
 )
+
 private data class DrawText(val text: String, val x: Float, val baseline: Float, val paint: Paint, val color: Color)
 private data class DrawLine(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val paint: Paint, val color: Color)
-private data class Caret(val offset: Int, val x: Float, val top: Float, val bottom: Float)
+private data class PlaceholderBox(val slotId: Int, val x: Float, val y: Float, val width: Float, val height: Float, val active: Boolean)
+private data class SlotBox(val slotId: Int, val x: Float, val y: Float, val width: Float, val height: Float, val active: Boolean)
+private data class SlotCaret(val slotId: Int, val index: Int, val x: Float, val top: Float, val bottom: Float)
+
+private val KNOWN_FUNCTIONS = setOf(
+    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+    "asinh", "acosh", "atanh", "ln", "log", "log10", "exp", "sqrt", "surd",
+    "abs", "floor", "ceil", "round", "sign", "re", "im", "arg", "conj",
+    "simplify", "factor", "expand", "normal", "solve", "subst", "diff",
+    "integrate", "limit", "sum", "product", "det", "inv", "transpose", "rank",
+    "ifactor", "gcd", "lcm", "plot", "plot3d", "plotparam", "plotlist",
+    "plotseq", "makelist", "makemat", "fft", "ifft", "help", "piecewise", "comb", "perm"
+)
 
 private class MathTypesetter(
     private val textColor: Color,
@@ -238,8 +396,8 @@ private class MathTypesetter(
 ) {
     fun layout(node: MathNode, size: Float): MathLayout = box(node, size)
 
-    private fun box(node: MathNode, size: Float): MathLayout = when (node) {
-        is MathNode.Text -> text(node, size)
+    private fun box(node: MathNode, size: Float, overrideColor: Color? = null): MathLayout = when (node) {
+        is MathNode.Text -> text(node, size, overrideColor)
         is MathNode.Row -> row(node, size)
         is MathNode.Fraction -> fraction(node, size)
         is MathNode.Script -> script(node, size)
@@ -250,10 +408,15 @@ private class MathTypesetter(
         is MathNode.Limit -> limit(node, size)
         is MathNode.Delimited -> delimited(node, size)
         is MathNode.Matrix -> matrix(node, size)
+        is MathNode.Overline -> overline(node, size)
+        is MathNode.Binom -> binom(node, size)
+        is MathNode.Piecewise -> piecewise(node, size)
+        is MathNode.Placeholder -> placeholder(node, size)
+        is MathNode.Slot -> slot(node, size)
     }
 
-    private fun text(node: MathNode.Text, size: Float): MathLayout {
-        val color = when {
+    private fun text(node: MathNode.Text, size: Float, overrideColor: Color? = null): MathLayout {
+        val color = overrideColor ?: when {
             node.value.any(Char::isDigit) && node.value.none(Char::isLetter) -> numberColor
             node.value.firstOrNull()?.isLetter() == true && node.value.length > 1 -> accentColor
             else -> textColor
@@ -263,16 +426,102 @@ private class MathTypesetter(
         val metrics = paint.fontMetrics
         val height = metrics.descent - metrics.ascent
         val baseline = -metrics.ascent
-        val count = (node.end - node.start).coerceAtLeast(1)
-        val carets = (0..count).map { index ->
-            Caret((node.start + index).coerceAtMost(node.end), width * index / count, 0f, height)
-        }
-        return MathLayout(width, height, baseline, listOf(DrawText(node.value, 0f, baseline, paint, color)), emptyList(), carets)
+        return MathLayout(width, height, baseline, listOf(DrawText(node.value, 0f, baseline, paint, color)), emptyList())
     }
 
-    private fun row(node: MathNode.Row, size: Float): MathLayout {
+    private fun placeholder(node: MathNode.Placeholder, size: Float): MathLayout {
+        val paint = paint(size)
+        val metrics = paint.fontMetrics
+        val height = metrics.descent - metrics.ascent
+        val baseline = -metrics.ascent
+        val width = size * 0.64f
+        val caret = SlotCaret(node.slotId, 0, width / 2f, size * 0.12f, height - size * 0.12f)
+        val ph = PlaceholderBox(node.slotId, 0f, 0f, width, height, node.active)
+        return MathLayout(
+            width = width,
+            height = height,
+            baseline = baseline,
+            texts = emptyList(),
+            lines = emptyList(),
+            placeholders = listOf(ph),
+            slotCarets = listOf(caret)
+        )
+    }
+
+    private fun slot(node: MathNode.Slot, size: Float): MathLayout {
+        val content = node.content
+        if (content is MathNode.Placeholder) {
+            val ph = placeholder(content, size)
+            return ph.copy(slotBoxes = listOf(SlotBox(node.slotId, 0f, 0f, ph.width, ph.height, node.active)))
+        }
+        if (content is MathNode.Row) {
+            val (combined, itemBounds) = rowWithItemBounds(content, size)
+            val carets = buildList(content.items.size + 1) {
+                if (itemBounds.isNotEmpty()) {
+                    add(SlotCaret(node.slotId, 0, itemBounds.first().first, 0f, combined.height))
+                    for (i in 1 until itemBounds.size) {
+                        val midX = (itemBounds[i - 1].second + itemBounds[i].first) / 2f
+                        add(SlotCaret(node.slotId, i, midX, 0f, combined.height))
+                    }
+                    add(SlotCaret(node.slotId, itemBounds.size, itemBounds.last().second, 0f, combined.height))
+                } else {
+                    add(SlotCaret(node.slotId, 0, 0f, 0f, combined.height))
+                }
+            }
+            return combined.copy(
+                slotBoxes = combined.slotBoxes + SlotBox(node.slotId, 0f, 0f, combined.width, combined.height, node.active),
+                slotCarets = combined.slotCarets + carets
+            )
+        }
+        // Single item inside slot
+        val singleColor = if (content is MathNode.Text && content.value.all(Char::isDigit)) numberColor else null
+        val child = box(content, size, singleColor)
+        val carets = listOf(
+            SlotCaret(node.slotId, 0, 0f, 0f, child.height),
+            SlotCaret(node.slotId, 1, child.width, 0f, child.height)
+        )
+        return child.copy(
+            slotBoxes = child.slotBoxes + SlotBox(node.slotId, 0f, 0f, child.width, child.height, node.active),
+            slotCarets = child.slotCarets + carets
+        )
+    }
+
+    private fun computeItemColors(items: List<MathNode>): List<Color?> {
+        val colors = MutableList<Color?>(items.size) { null }
+        var i = 0
+        while (i < items.size) {
+            val node = items[i]
+            if (node is MathNode.Text && node.value.length == 1 && node.value[0].isLetter()) {
+                var j = i
+                val word = StringBuilder()
+                while (j < items.size) {
+                    val cur = items[j] as? MathNode.Text ?: break
+                    if (cur.value.length == 1 && (cur.value[0].isLetterOrDigit() || cur.value[0] == '_')) {
+                        word.append(cur.value)
+                        j++
+                    } else break
+                }
+                val nextIsParen = items.getOrNull(j) is MathNode.Delimited && (items[j] as MathNode.Delimited).left == "("
+                if (word.length > 1 && (nextIsParen || word.toString().lowercase() in KNOWN_FUNCTIONS)) {
+                    for (k in i until j) colors[k] = accentColor
+                }
+                i = j
+            } else if (node is MathNode.Text && node.value.all { it.isDigit() || it == '.' }) {
+                colors[i] = numberColor
+                i++
+            } else {
+                i++
+            }
+        }
+        return colors
+    }
+
+    private fun row(node: MathNode.Row, size: Float): MathLayout = rowWithItemBounds(node, size).first
+
+    private fun rowWithItemBounds(node: MathNode.Row, size: Float): Pair<MathLayout, List<Pair<Float, Float>>> {
+        val itemColors = computeItemColors(node.items)
         val boxes = node.items.mapIndexed { index, item ->
-            val child = box(item, size)
+            val child = box(item, size, itemColors[index])
             val operator = (item as? MathNode.Text)?.value
             val spacing = when (operator) {
                 "+", "−", "-", "=", "≠", "≤", "≥", "<", ">", "≔", "→" -> size * .16f
@@ -283,14 +532,22 @@ private class MathTypesetter(
                 horizontalPadding(child, spacing, spacing)
             } else child
         }
-        return combine(boxes, size)
+        val bounds = mutableListOf<Pair<Float, Float>>()
+        var x = 0f
+        boxes.forEach { b ->
+            bounds += x to (x + b.width)
+            x += b.width
+        }
+        return combine(boxes, size) to bounds
     }
 
     private fun horizontalPadding(layout: MathLayout, left: Float, right: Float): MathLayout = layout.copy(
         width = layout.width + left + right,
         texts = layout.texts.map { it.copy(x = it.x + left) },
         lines = layout.lines.map { it.copy(x1 = it.x1 + left, x2 = it.x2 + left) },
-        carets = layout.carets.map { it.copy(x = it.x + left) }
+        placeholders = layout.placeholders.map { it.copy(x = it.x + left) },
+        slotBoxes = layout.slotBoxes.map { it.copy(x = it.x + left) },
+        slotCarets = layout.slotCarets.map { it.copy(x = it.x + left) }
     )
 
     private fun combine(boxes: List<MathLayout>, size: Float): MathLayout {
@@ -300,20 +557,24 @@ private class MathTypesetter(
         var x = 0f
         val texts = mutableListOf<DrawText>()
         val lines = mutableListOf<DrawLine>()
-        val carets = mutableListOf<Caret>()
+        val placeholders = mutableListOf<PlaceholderBox>()
+        val slotBoxes = mutableListOf<SlotBox>()
+        val slotCarets = mutableListOf<SlotCaret>()
         boxes.forEach { child ->
             val y = baseline - child.baseline
             texts += child.texts.map { it.copy(x = it.x + x, baseline = it.baseline + y) }
-            lines += child.lines.map { it.copy(x1 = it.x1 + x, x2 = it.x2 + x, y1 = it.y1 + y, y2 = it.y2 + y) }
-            carets += child.carets.map { it.copy(x = it.x + x, top = it.top + y, bottom = it.bottom + y) }
+            lines += shiftLines(child.lines, x, y)
+            placeholders += shiftPlaceholders(child.placeholders, x, y)
+            slotBoxes += shiftSlotBoxes(child.slotBoxes, x, y)
+            slotCarets += shiftSlotCarets(child.slotCarets, x, y)
             x += child.width
         }
-        return MathLayout(x, height, baseline, texts, lines, carets)
+        return MathLayout(x, height, baseline, texts, lines, placeholders, slotBoxes, slotCarets)
     }
 
     private fun fraction(node: MathNode.Fraction, size: Float): MathLayout {
-        val numerator = fractionSlot(node.numerator, size * .82f)
-        val denominator = fractionSlot(node.denominator, size * .82f)
+        val numerator = box(node.numerator, size * .82f)
+        val denominator = box(node.denominator, size * .82f)
         val pad = size * .16f
         val gap = size * .11f
         val width = max(numerator.width, denominator.width) + pad * 2
@@ -323,38 +584,24 @@ private class MathTypesetter(
         val nx = (width - numerator.width) / 2
         val dx = (width - denominator.width) / 2
         val linePaint = paint(max(1.2f, size * .055f)).apply { strokeWidth = max(1.2f, size * .055f) }
-        val texts = numerator.texts.map { it.copy(x = it.x + nx) } + denominator.texts.map { it.copy(x = it.x + dx, baseline = it.baseline + denominatorY) }
-        val lines = numerator.lines.map { it.copy(x1 = it.x1 + nx, x2 = it.x2 + nx) } +
-            denominator.lines.map { it.copy(x1 = it.x1 + dx, x2 = it.x2 + dx, y1 = it.y1 + denominatorY, y2 = it.y2 + denominatorY) } +
+        val texts = numerator.texts.map { it.copy(x = it.x + nx) } +
+            denominator.texts.map { it.copy(x = it.x + dx, baseline = it.baseline + denominatorY) }
+        val lines = shiftLines(numerator.lines, nx, 0f) +
+            shiftLines(denominator.lines, dx, denominatorY) +
             DrawLine(0f, lineY, width, lineY, linePaint, textColor)
-        val carets = numerator.carets.map { it.copy(x = it.x + nx) } +
-            denominator.carets.map { it.copy(x = it.x + dx, top = it.top + denominatorY, bottom = it.bottom + denominatorY) } +
-            listOf(
-                Caret(node.barStart, width / 2, lineY - gap, lineY + gap),
-                Caret(node.barEnd, dx, denominatorY, height),
-                Caret(node.start, 0f, lineY - size * .28f, lineY + size * .28f),
-                Caret(node.end, width, lineY - size * .28f, lineY + size * .28f)
-            )
-        // A text baseline sits below its visual math axis. Expose a baseline
-        // whose axis coincides with the fraction bar so neighboring terms are
-        // vertically centered instead of floating near the numerator.
+        val placeholders = shiftPlaceholders(numerator.placeholders, nx, 0f) +
+            shiftPlaceholders(denominator.placeholders, dx, denominatorY)
+        val slotBoxes = shiftSlotBoxes(numerator.slotBoxes, nx, 0f) +
+            shiftSlotBoxes(denominator.slotBoxes, dx, denominatorY)
+        val slotCarets = shiftSlotCarets(numerator.slotCarets, nx, 0f) +
+            shiftSlotCarets(denominator.slotCarets, dx, denominatorY)
         val mathAxisFromBaseline = size * .25f
-        return MathLayout(width, height, lineY + mathAxisFromBaseline, texts, lines, carets)
-    }
-
-    /** Whole-slot parentheses carry edit scope and are intentionally not drawn. */
-    private fun fractionSlot(node: MathNode, size: Float): MathLayout {
-        if (
-            node !is MathNode.Delimited || node.left != "(" || node.right != ")" ||
-            node.end <= node.content.end
-        ) return box(node, size)
-        val content = box(node.content, size)
-        return content.copy(carets = content.carets.distinctBy { it.offset }.sortedBy { it.offset })
+        return MathLayout(width, height, lineY + mathAxisFromBaseline, texts, lines, placeholders, slotBoxes, slotCarets)
     }
 
     private fun script(node: MathNode.Script, size: Float): MathLayout {
         val base = box(node.base, size)
-        val sup = node.superscript?.let { scriptSlot(it, size * .64f) }
+        val sup = node.superscript?.let { box(it, size * .64f) }
         val sub = node.subscript?.let { box(it, size * .64f) }
         val scriptWidth = max(sup?.width ?: 0f, sub?.width ?: 0f)
         val top = sup?.height?.times(.72f) ?: 0f
@@ -365,19 +612,19 @@ private class MathTypesetter(
         val texts = base.texts.map { it.copy(baseline = it.baseline + baseY) } +
             (sup?.texts?.map { it.copy(x = it.x + base.width, baseline = it.baseline + supY) } ?: emptyList()) +
             (sub?.texts?.map { it.copy(x = it.x + base.width, baseline = it.baseline + subY) } ?: emptyList())
-        val lines = shiftLines(base.lines, 0f, baseY) + shiftLines(sup?.lines.orEmpty(), base.width, supY) + shiftLines(sub?.lines.orEmpty(), base.width, subY)
-        val carets = shiftCarets(base.carets, 0f, baseY) + shiftCarets(sup?.carets.orEmpty(), base.width, supY) + shiftCarets(sub?.carets.orEmpty(), base.width, subY)
-        return MathLayout(base.width + scriptWidth, height, baseY + base.baseline, texts, lines, carets)
-    }
-
-    /** Parentheses around a whole exponent define its edit scope, not ink. */
-    private fun scriptSlot(node: MathNode, size: Float): MathLayout {
-        if (
-            node !is MathNode.Delimited || node.left != "(" || node.right != ")" ||
-            node.end <= node.content.end
-        ) return box(node, size)
-        val content = box(node.content, size)
-        return content.copy(carets = content.carets.distinctBy { it.offset }.sortedBy { it.offset })
+        val lines = shiftLines(base.lines, 0f, baseY) +
+            shiftLines(sup?.lines.orEmpty(), base.width, supY) +
+            shiftLines(sub?.lines.orEmpty(), base.width, subY)
+        val placeholders = shiftPlaceholders(base.placeholders, 0f, baseY) +
+            shiftPlaceholders(sup?.placeholders.orEmpty(), base.width, supY) +
+            shiftPlaceholders(sub?.placeholders.orEmpty(), base.width, subY)
+        val slotBoxes = shiftSlotBoxes(base.slotBoxes, 0f, baseY) +
+            shiftSlotBoxes(sup?.slotBoxes.orEmpty(), base.width, supY) +
+            shiftSlotBoxes(sub?.slotBoxes.orEmpty(), base.width, subY)
+        val slotCarets = shiftSlotCarets(base.slotCarets, 0f, baseY) +
+            shiftSlotCarets(sup?.slotCarets.orEmpty(), base.width, supY) +
+            shiftSlotCarets(sub?.slotCarets.orEmpty(), base.width, subY)
+        return MathLayout(base.width + scriptWidth, height, baseY + base.baseline, texts, lines, placeholders, slotBoxes, slotCarets)
     }
 
     private fun root(node: MathNode.Root, size: Float): MathLayout {
@@ -397,9 +644,6 @@ private class MathTypesetter(
         val radicalPaint = paint(stroke).apply { strokeWidth = stroke; strokeCap = Paint.Cap.ROUND }
         val overbarPaint = paint(stroke).apply { strokeWidth = stroke; strokeCap = Paint.Cap.BUTT }
 
-        // Draw one continuous radical shape instead of combining the font's
-        // √ glyph with a second overbar. The join and overbar share exactly
-        // one point, and the diagonal scales with a tall fraction/radicand.
         val leadX = indexWidth + radicalWidth * .02f
         val notchX = indexWidth + radicalWidth * .24f
         val valleyX = indexWidth + radicalWidth * .43f
@@ -416,17 +660,18 @@ private class MathTypesetter(
             (index?.texts?.map { it.copy(baseline = it.baseline + indexY) } ?: emptyList())
         val lines = radicalLines + shiftLines(radicand.lines, radicandX, topGap) +
             (index?.let { shiftLines(it.lines, 0f, indexY) } ?: emptyList())
-        val carets = shiftCarets(radicand.carets, radicandX, topGap) +
-            (index?.let { shiftCarets(it.carets, 0f, indexY) } ?: emptyList()) +
-            listOf(Caret(node.start, 0f, 0f, height), Caret(node.end, barEnd, 0f, height))
-        return MathLayout(barEnd, height, topGap + radicand.baseline, texts, lines, carets.distinctBy { it.offset })
+        val placeholders = shiftPlaceholders(radicand.placeholders, radicandX, topGap) +
+            (index?.let { shiftPlaceholders(it.placeholders, 0f, indexY) } ?: emptyList())
+        val slotBoxes = shiftSlotBoxes(radicand.slotBoxes, radicandX, topGap) +
+            (index?.let { shiftSlotBoxes(it.slotBoxes, 0f, indexY) } ?: emptyList())
+        val slotCarets = shiftSlotCarets(radicand.slotCarets, radicandX, topGap) +
+            (index?.let { shiftSlotCarets(it.slotCarets, 0f, indexY) } ?: emptyList())
+        return MathLayout(barEnd, height, topGap + radicand.baseline, texts, lines, placeholders, slotBoxes, slotCarets)
     }
 
     private fun integral(node: MathNode.Integral, size: Float): MathLayout {
-        val operator = largeOperator("∫", node.start, node.end, node.lower?.let { box(it, size * .58f) }, node.upper?.let { box(it, size * .58f) }, size * 1.52f)
-        if (node.integrand == null) return operator.copy(
-            carets = (operator.carets + Caret(node.end, operator.width, 0f, operator.height)).distinctBy { it.offset }
-        )
+        val operator = largeOperator("∫", node.lower?.let { box(it, size * .58f) }, node.upper?.let { box(it, size * .58f) }, size * 1.52f)
+        if (node.integrand == null) return operator
 
         val integrand = horizontalPadding(box(node.integrand, size), size * .18f, size * .13f)
         val differential = node.variable?.let { variable ->
@@ -438,11 +683,7 @@ private class MathTypesetter(
                 size
             )
         }
-        val result = combine(listOfNotNull(operator, integrand, differential), size)
-        return result.copy(carets = (result.carets + listOf(
-            Caret(node.start, 0f, 0f, result.height),
-            Caret(node.end, result.width, 0f, result.height)
-        )).distinctBy { it.offset })
+        return combine(listOfNotNull(operator, integrand, differential), size)
     }
 
     private fun summation(node: MathNode.Summation, size: Float): MathLayout {
@@ -450,7 +691,7 @@ private class MathTypesetter(
             node.index != null && node.lower != null -> combine(
                 listOf(
                     box(node.index, size * .58f),
-                    text(MathNode.Text("=", node.index.end, node.lower.start), size * .58f),
+                    text(MathNode.Text("="), size * .58f),
                     box(node.lower, size * .58f)
                 ),
                 size * .58f
@@ -458,40 +699,27 @@ private class MathTypesetter(
             node.index != null -> box(node.index, size * .58f)
             else -> node.lower?.let { box(it, size * .58f) }
         }
-        val operator = largeOperator("∑", node.start, node.end, lower, node.upper?.let { box(it, size * .58f) }, size * 1.34f)
-        if (node.expression == null) return operator.copy(
-            carets = (operator.carets + Caret(node.end, operator.width, 0f, operator.height)).distinctBy { it.offset }
-        )
+        val glyph = if (node.isProduct) "∏" else "∑"
+        val operator = largeOperator(glyph, lower, node.upper?.let { box(it, size * .58f) }, size * 1.34f)
+        if (node.expression == null) return operator
         val expression = horizontalPadding(box(node.expression, size), size * .20f, 0f)
-        val result = combine(listOf(operator, expression), size)
-        return result.copy(carets = (result.carets + listOf(
-            Caret(node.start, 0f, 0f, result.height),
-            Caret(node.end, result.width, 0f, result.height)
-        )).distinctBy { it.offset })
+        return combine(listOf(operator, expression), size)
     }
 
     private fun derivative(node: MathNode.Derivative, size: Float): MathLayout {
-        val marker = node.start
-        val d = MathNode.Text("d", marker, marker)
+        val d = MathNode.Text("d")
         val numerator: MathNode = node.order?.let {
-            MathNode.Script(d, superscript = it, start = marker, end = it.end)
+            MathNode.Script(d, superscript = it)
         } ?: d
         val denominatorBase: MathNode = node.variable?.let { variable ->
-            MathNode.Row(listOf(d, variable), marker, variable.end)
+            MathNode.Row(listOf(d, variable))
         } ?: d
         val denominator: MathNode = node.order?.let {
-            MathNode.Script(denominatorBase, superscript = it, start = marker, end = it.end)
+            MathNode.Script(denominatorBase, superscript = it)
         } ?: denominatorBase
-        val operator = fraction(
-            MathNode.Fraction(numerator, denominator, marker, marker, node.start, node.variable?.end ?: marker),
-            size * .92f
-        )
+        val operator = fraction(MathNode.Fraction(numerator, denominator), size * .92f)
         val expression = horizontalPadding(box(node.expression, size), size * .18f, 0f)
-        val result = combine(listOf(operator, expression), size)
-        return result.copy(carets = (result.carets + listOf(
-            Caret(node.start, 0f, 0f, result.height),
-            Caret(node.end, result.width, 0f, result.height)
-        )).distinctBy { it.offset })
+        return combine(listOf(operator, expression), size)
     }
 
     private fun limit(node: MathNode.Limit, size: Float): MathLayout {
@@ -503,24 +731,16 @@ private class MathTypesetter(
         }
         val target = node.point?.let { point ->
             if (directionSign == null || node.direction == null) point
-            else MathNode.Script(
-                base = point,
-                superscript = MathNode.Text(directionSign, node.direction.start, node.direction.end),
-                start = point.start,
-                end = node.direction.end
-            )
+            else MathNode.Script(base = point, superscript = MathNode.Text(directionSign))
         }
         val approach = when {
             node.variable != null && target != null -> combine(
                 listOf(
                     box(node.variable, size * .56f),
-                    text(MathNode.Text("→", node.variable.end, target.start), size * .56f),
+                    text(MathNode.Text("→"), size * .56f),
                     box(target, size * .56f)
                 ) + if (node.direction != null && directionSign == null) {
-                    listOf(
-                        text(MathNode.Text(",", target.end, node.direction.start), size * .56f),
-                        box(node.direction, size * .56f)
-                    )
+                    listOf(text(MathNode.Text(","), size * .56f), box(node.direction, size * .56f))
                 } else emptyList(),
                 size * .56f
             )
@@ -528,35 +748,99 @@ private class MathTypesetter(
             target != null -> box(target, size * .56f)
             else -> null
         }
-        val operator = largeOperator("lim", node.start, node.end, approach, null, size * .90f)
+        val operator = largeOperator("lim", approach, null, size * .90f)
         val expression = horizontalPadding(box(node.expression, size), size * .18f, 0f)
-        val result = combine(listOf(operator, expression), size)
-        return result.copy(carets = (result.carets + listOf(
-            Caret(node.start, 0f, 0f, result.height),
-            Caret(node.end, result.width, 0f, result.height)
-        )).distinctBy { it.offset })
+        return combine(listOf(operator, expression), size)
     }
 
-    private fun plainText(node: MathNode): String? {
-        return when (node) {
-            is MathNode.Text -> node.value
-            is MathNode.Row -> node.items.map { plainText(it) ?: return null }.joinToString("")
-            else -> null
+    private fun overline(node: MathNode.Overline, size: Float): MathLayout {
+        val content = box(node.content, size)
+        val gap = size * 0.12f
+        val stroke = max(1.2f, size * 0.055f)
+        val linePaint = paint(stroke).apply { strokeWidth = stroke }
+        val height = content.height + gap
+        return MathLayout(
+            width = content.width,
+            height = height,
+            baseline = content.baseline + gap,
+            texts = content.texts.map { it.copy(baseline = it.baseline + gap) },
+            lines = shiftLines(content.lines, 0f, gap) +
+                DrawLine(0f, stroke * 0.6f, content.width, stroke * 0.6f, linePaint, textColor),
+            placeholders = shiftPlaceholders(content.placeholders, 0f, gap),
+            slotBoxes = shiftSlotBoxes(content.slotBoxes, 0f, gap),
+            slotCarets = shiftSlotCarets(content.slotCarets, 0f, gap)
+        )
+    }
+
+    private fun binom(node: MathNode.Binom, size: Float): MathLayout {
+        val top = box(node.top, size * .80f)
+        val bottom = box(node.bottom, size * .80f)
+        val vGap = size * .14f
+        val innerWidth = max(top.width, bottom.width)
+        val innerHeight = top.height + vGap + bottom.height
+        val tx = (innerWidth - top.width) / 2f
+        val bx = (innerWidth - bottom.width) / 2f
+        val by = top.height + vGap
+        val inner = MathLayout(
+            width = innerWidth,
+            height = innerHeight,
+            baseline = top.height + vGap * 0.5f + size * 0.25f,
+            texts = top.texts.map { it.copy(x = it.x + tx) } + bottom.texts.map { it.copy(x = it.x + bx, baseline = it.baseline + by) },
+            lines = shiftLines(top.lines, tx, 0f) + shiftLines(bottom.lines, bx, by),
+            placeholders = shiftPlaceholders(top.placeholders, tx, 0f) + shiftPlaceholders(bottom.placeholders, bx, by),
+            slotBoxes = shiftSlotBoxes(top.slotBoxes, tx, 0f) + shiftSlotBoxes(bottom.slotBoxes, bx, by),
+            slotCarets = shiftSlotCarets(top.slotCarets, tx, 0f) + shiftSlotCarets(bottom.slotCarets, bx, by)
+        )
+        return wrapWithDelimiters("(", inner, ")", size)
+    }
+
+    private fun piecewise(node: MathNode.Piecewise, size: Float): MathLayout {
+        if (node.cases.isEmpty()) return text(MathNode.Text("{}"), size)
+        val rowLayouts = node.cases.map { c ->
+            val v = box(c.value, size * .85f)
+            if (c.condition == null) {
+                combine(listOf(v, horizontalPadding(text(MathNode.Text("otherwise"), size * .75f, accentColor), size * .28f, 0f)), size * .85f)
+            } else {
+                val ifText = horizontalPadding(text(MathNode.Text("if"), size * .75f, accentColor), size * .28f, size * .18f)
+                val cond = box(c.condition, size * .85f)
+                combine(listOf(v, ifText, cond), size * .85f)
+            }
         }
+        val vGap = size * .18f
+        val width = rowLayouts.maxOf { it.width }
+        val totalHeight = rowLayouts.sumOf { it.height.toDouble() }.toFloat() + vGap * (rowLayouts.size - 1).coerceAtLeast(0)
+        val texts = mutableListOf<DrawText>()
+        val lines = mutableListOf<DrawLine>()
+        val placeholders = mutableListOf<PlaceholderBox>()
+        val slotBoxes = mutableListOf<SlotBox>()
+        val slotCarets = mutableListOf<SlotCaret>()
+        var y = 0f
+        rowLayouts.forEach { rowLayout ->
+            texts += rowLayout.texts.map { it.copy(baseline = it.baseline + y) }
+            lines += shiftLines(rowLayout.lines, 0f, y)
+            placeholders += shiftPlaceholders(rowLayout.placeholders, 0f, y)
+            slotBoxes += shiftSlotBoxes(rowLayout.slotBoxes, 0f, y)
+            slotCarets += shiftSlotCarets(rowLayout.slotCarets, 0f, y)
+            y += rowLayout.height + vGap
+        }
+        val content = MathLayout(width, totalHeight, totalHeight / 2f + size * .25f, texts, lines, placeholders, slotBoxes, slotCarets)
+        return wrapWithDelimiters("{", content, "", size)
+    }
+
+    private fun plainText(node: MathNode): String? = when (node) {
+        is MathNode.Text -> node.value
+        is MathNode.Row -> node.items.map { plainText(it) ?: return null }.joinToString("")
+        is MathNode.Slot -> plainText(node.content)
+        else -> null
     }
 
     private fun largeOperator(
         symbol: String,
-        start: Int,
-        end: Int,
         lower: MathLayout?,
         upper: MathLayout?,
         glyphSize: Float
     ): MathLayout {
-        // Function names and commas are deliberately hidden. Do not spread
-        // all of their source offsets across the glyph: argument carets must
-        // remain attached to the visible argument that owns each offset.
-        val glyph = text(MathNode.Text(symbol, start, start), glyphSize)
+        val glyph = text(MathNode.Text(symbol), glyphSize)
         val gap = glyphSize * .045f
         val width = max(glyph.width, max(lower?.width ?: 0f, upper?.width ?: 0f))
         val upperY = 0f
@@ -569,45 +853,51 @@ private class MathTypesetter(
         val texts = glyph.texts.map { it.copy(x = it.x + glyphX, baseline = it.baseline + glyphY) } +
             (upper?.texts?.map { it.copy(x = it.x + upperX, baseline = it.baseline + upperY) } ?: emptyList()) +
             (lower?.texts?.map { it.copy(x = it.x + lowerX, baseline = it.baseline + lowerY) } ?: emptyList())
-        val lines = shiftLines(glyph.lines, glyphX, glyphY) + shiftLines(upper?.lines.orEmpty(), upperX, upperY) + shiftLines(lower?.lines.orEmpty(), lowerX, lowerY)
-        val carets = shiftCarets(glyph.carets, glyphX, glyphY) +
-            shiftCarets(upper?.carets.orEmpty(), upperX, upperY) +
-            shiftCarets(lower?.carets.orEmpty(), lowerX, lowerY)
-        return MathLayout(width, height, glyphY + glyph.baseline, texts, lines, carets)
+        val lines = shiftLines(glyph.lines, glyphX, glyphY) +
+            shiftLines(upper?.lines.orEmpty(), upperX, upperY) +
+            shiftLines(lower?.lines.orEmpty(), lowerX, lowerY)
+        val placeholders = shiftPlaceholders(upper?.placeholders.orEmpty(), upperX, upperY) +
+            shiftPlaceholders(lower?.placeholders.orEmpty(), lowerX, lowerY)
+        val slotBoxes = shiftSlotBoxes(upper?.slotBoxes.orEmpty(), upperX, upperY) +
+            shiftSlotBoxes(lower?.slotBoxes.orEmpty(), lowerX, lowerY)
+        val slotCarets = shiftSlotCarets(upper?.slotCarets.orEmpty(), upperX, upperY) +
+            shiftSlotCarets(lower?.slotCarets.orEmpty(), lowerX, lowerY)
+        return MathLayout(width, height, glyphY + glyph.baseline, texts, lines, placeholders, slotBoxes, slotCarets)
     }
 
     private fun delimited(node: MathNode.Delimited, size: Float): MathLayout {
         val content = box(node.content, size)
+        return wrapWithDelimiters(node.left, content, node.right, size)
+    }
+
+    private fun wrapWithDelimiters(left: String, content: MathLayout, right: String, size: Float): MathLayout {
         val verticalPadding = if (content.height > size * 1.25f) size * .10f else 0f
         val height = max(content.height + verticalPadding * 2f, size * 1.05f)
         val contentY = (height - content.height) / 2f
-        val leftWidth = delimiterWidth(node.left, size)
-        val rightWidth = delimiterWidth(node.right, size)
-        val leftGap = if (node.left.isEmpty()) 0f else size * .14f
-        val rightGap = if (node.right.isEmpty()) 0f else size * .14f
+        val leftWidth = delimiterWidth(left, size)
+        val rightWidth = delimiterWidth(right, size)
+        val leftGap = if (left.isEmpty()) 0f else size * .14f
+        val rightGap = if (right.isEmpty()) 0f else size * .14f
         val contentX = leftWidth + leftGap
         val rightX = contentX + content.width + rightGap
         val totalWidth = rightX + rightWidth
         val stroke = max(1.35f, size * .055f)
         val linePaint = paint(stroke).apply { strokeWidth = stroke; strokeCap = Paint.Cap.ROUND }
         val lines = mutableListOf<DrawLine>()
-        lines += delimiterLines(node.left, left = true, x = 0f, width = leftWidth, height = height, paint = linePaint)
+        lines += delimiterLines(left, left = true, x = 0f, width = leftWidth, height = height, paint = linePaint)
         lines += shiftLines(content.lines, contentX, contentY)
-        lines += delimiterLines(node.right, left = false, x = rightX, width = rightWidth, height = height, paint = linePaint)
+        lines += delimiterLines(right, left = false, x = rightX, width = rightWidth, height = height, paint = linePaint)
         val texts = content.texts.map { it.copy(x = it.x + contentX, baseline = it.baseline + contentY) }
-        val carets = shiftCarets(content.carets, contentX, contentY) + listOf(
-            Caret(node.start, 0f, 0f, height),
-            Caret((node.start + 1).coerceAtMost(node.end), contentX, contentY, contentY + content.height),
-            Caret((node.end - 1).coerceAtLeast(node.start), contentX + content.width, contentY, contentY + content.height),
-            Caret(node.end, totalWidth, 0f, height)
-        )
-        return MathLayout(totalWidth, height, contentY + content.baseline, texts, lines, carets.distinctBy { it.offset })
+        val placeholders = shiftPlaceholders(content.placeholders, contentX, contentY)
+        val slotBoxes = shiftSlotBoxes(content.slotBoxes, contentX, contentY)
+        val slotCarets = shiftSlotCarets(content.slotCarets, contentX, contentY)
+        return MathLayout(totalWidth, height, contentY + content.baseline, texts, lines, placeholders, slotBoxes, slotCarets)
     }
 
     private fun delimiterWidth(symbol: String, size: Float): Float = when (symbol) {
         "" -> 0f
         "|", "∣" -> size * .12f
-        "[", "]", "{", "}" -> size * .25f
+        "[", "]", "{", "}", "⌊", "⌋", "⌈", "⌉" -> size * .25f
         else -> size * .38f
     }
 
@@ -633,6 +923,22 @@ private class MathTypesetter(
                 DrawLine(spine, height, tip, height, paint, textColor)
             )
         }
+        if (symbol == "⌊" || symbol == "⌋") {
+            val spine = if (left) x else x + width
+            val tip = if (left) x + width else x
+            return listOf(
+                DrawLine(spine, 0f, spine, height, paint, textColor),
+                DrawLine(spine, height, tip, height, paint, textColor)
+            )
+        }
+        if (symbol == "⌈" || symbol == "⌉") {
+            val spine = if (left) x else x + width
+            val tip = if (left) x + width else x
+            return listOf(
+                DrawLine(tip, 0f, spine, 0f, paint, textColor),
+                DrawLine(spine, 0f, spine, height, paint, textColor)
+            )
+        }
         if (symbol == "{" || symbol == "}") {
             val points = (0..12).map { index ->
                 val t = index / 12f
@@ -645,18 +951,8 @@ private class MathTypesetter(
         val top = width * .88f to 0f
         val middle = width * .08f to height * .5f
         val bottom = width * .88f to height
-        val upper = cubicPoints(
-            top,
-            width * .42f to height * .08f,
-            width * .08f to height * .30f,
-            middle
-        )
-        val lower = cubicPoints(
-            middle,
-            width * .08f to height * .70f,
-            width * .42f to height * .92f,
-            bottom
-        ).drop(1)
+        val upper = cubicPoints(top, width * .42f to height * .08f, width * .08f to height * .30f, middle)
+        val lower = cubicPoints(middle, width * .08f to height * .70f, width * .42f to height * .92f, bottom).drop(1)
         val points = (upper + lower).map { (localX, localY) ->
             (if (left) x + localX else x + width - localX) to localY
         }
@@ -680,7 +976,7 @@ private class MathTypesetter(
     }
 
     private fun matrix(node: MathNode.Matrix, size: Float): MathLayout {
-        if (node.rows.isEmpty()) return text(MathNode.Text("[]", node.start, node.end), size)
+        if (node.rows.isEmpty()) return text(MathNode.Text("[]"), size)
         val boxes = node.rows.map { row -> row.map { box(it, size * .78f) } }
         val columns = boxes.maxOfOrNull { it.size } ?: 0
         val columnWidths = (0 until columns).map { column ->
@@ -694,7 +990,9 @@ private class MathTypesetter(
         val height = rowHeights.sum() + vGap * (boxes.size - 1).coerceAtLeast(0)
         val texts = mutableListOf<DrawText>()
         val lines = mutableListOf<DrawLine>()
-        val carets = mutableListOf<Caret>()
+        val placeholders = mutableListOf<PlaceholderBox>()
+        val slotBoxes = mutableListOf<SlotBox>()
+        val slotCarets = mutableListOf<SlotCaret>()
         var y = 0f
         boxes.forEachIndexed { rowIndex, row ->
             var x = bracketWidth + hGap * .45f
@@ -703,14 +1001,15 @@ private class MathTypesetter(
                 val cellY = y + (rowHeights[rowIndex] - cell.height) / 2f
                 texts += cell.texts.map { it.copy(x = it.x + cellX, baseline = it.baseline + cellY) }
                 lines += shiftLines(cell.lines, cellX, cellY)
-                carets += shiftCarets(cell.carets, cellX, cellY)
+                placeholders += shiftPlaceholders(cell.placeholders, cellX, cellY)
+                slotBoxes += shiftSlotBoxes(cell.slotBoxes, cellX, cellY)
+                slotCarets += shiftSlotCarets(cell.slotCarets, cellX, cellY)
                 x += columnWidths[columnIndex] + hGap
             }
             y += rowHeights[rowIndex] + vGap
         }
         val totalWidth = innerWidth + bracketWidth * 2 + hGap * .9f
         val bracketPaint = paint(max(1.2f, size * .055f)).apply { strokeWidth = max(1.2f, size * .055f) }
-        val notch = bracketWidth * .72f
         lines += listOf(
             DrawLine(bracketWidth, 0f, 0f, 0f, bracketPaint, textColor),
             DrawLine(0f, 0f, 0f, height, bracketPaint, textColor),
@@ -719,9 +1018,7 @@ private class MathTypesetter(
             DrawLine(totalWidth, 0f, totalWidth, height, bracketPaint, textColor),
             DrawLine(totalWidth, height, totalWidth - bracketWidth, height, bracketPaint, textColor)
         )
-        carets += Caret(node.start, notch, 0f, height)
-        carets += Caret(node.end, totalWidth - notch, 0f, height)
-        return MathLayout(totalWidth, height, height / 2f + size * .25f, texts, lines, carets)
+        return MathLayout(totalWidth, height, height / 2f + size * .25f, texts, lines, placeholders, slotBoxes, slotCarets)
     }
 
     private fun paint(size: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -730,8 +1027,17 @@ private class MathTypesetter(
         strokeCap = Paint.Cap.SQUARE
     }
 
-    private fun shiftLines(lines: List<DrawLine>, x: Float, y: Float) = lines.map { it.copy(x1 = it.x1 + x, x2 = it.x2 + x, y1 = it.y1 + y, y2 = it.y2 + y) }
-    private fun shiftCarets(carets: List<Caret>, x: Float, y: Float) = carets.map { it.copy(x = it.x + x, top = it.top + y, bottom = it.bottom + y) }
+    private fun shiftLines(lines: List<DrawLine>, x: Float, y: Float) =
+        lines.map { it.copy(x1 = it.x1 + x, x2 = it.x2 + x, y1 = it.y1 + y, y2 = it.y2 + y) }
+
+    private fun shiftPlaceholders(boxes: List<PlaceholderBox>, x: Float, y: Float) =
+        boxes.map { it.copy(x = it.x + x, y = it.y + y) }
+
+    private fun shiftSlotBoxes(boxes: List<SlotBox>, x: Float, y: Float) =
+        boxes.map { it.copy(x = it.x + x, y = it.y + y) }
+
+    private fun shiftSlotCarets(carets: List<SlotCaret>, x: Float, y: Float) =
+        carets.map { it.copy(x = it.x + x, top = it.top + y, bottom = it.bottom + y) }
 }
 
 private fun Color.toArgbCompat(): Int = android.graphics.Color.argb(

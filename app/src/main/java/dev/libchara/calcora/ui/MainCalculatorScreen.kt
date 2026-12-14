@@ -1,23 +1,27 @@
 package dev.libchara.calcora.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,80 +32,81 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.libchara.calcora.R
+import dev.libchara.calcora.engine.CalcResult
+import dev.libchara.calcora.engine.EditCursor
+import dev.libchara.calcora.engine.EvalMode
+import dev.libchara.calcora.engine.GiacEngine
+import dev.libchara.calcora.engine.HelpParser
+import dev.libchara.calcora.engine.MathAstCodec
+import dev.libchara.calcora.engine.MathEditorState
+import dev.libchara.calcora.engine.MathSource
+import dev.libchara.calcora.engine.MathTemplate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.TransformOrigin
 
-
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.res.stringResource
-import dev.libchara.calcora.R
-import androidx.compose.ui.unit.sp
-import android.view.HapticFeedbackConstants
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
-import dev.libchara.calcora.engine.CalcResult
-import dev.libchara.calcora.engine.EvalMode
-import dev.libchara.calcora.engine.ExpressionFormatter
-import dev.libchara.calcora.engine.GiacEngine
-import dev.libchara.calcora.engine.HelpParser
-import dev.libchara.calcora.engine.MathSource
-import dev.libchara.calcora.engine.NaturalMathEditing
+private enum class InputDrawerTab { Vars, Fx, Functions }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MainCalculatorScreen(
     contentPadding: PaddingValues,
-    calcInput: TextFieldValue = TextFieldValue(""),
+    calcState: MathEditorState = MathEditorState(),
     calcResult: CalcResult? = null,
     calcMode: EvalMode = EvalMode.Auto,
     calcHistory: SnapshotStateList<HistoryLine> = mutableStateListOf(),
-    onInputChange: (TextFieldValue) -> Unit = {},
+    onStateChange: (MathEditorState) -> Unit = {},
     onResultChange: (CalcResult?) -> Unit = {},
     onModeChange: (EvalMode) -> Unit = {},
     restoreExpression: String?,
@@ -114,12 +119,11 @@ fun MainCalculatorScreen(
     autocompleteEnabled: Boolean = true,
     syntaxHighlighting: Boolean = true,
 ) {
-    var input by remember { mutableStateOf(calcInput) }
+    var editorState by remember { mutableStateOf(calcState) }
     var result by remember { mutableStateOf(calcResult) }
     var mode by remember { mutableStateOf(calcMode) }
-    var functionsExpanded by remember { mutableStateOf(false) }
-    var varsExpanded by remember { mutableStateOf(false) }
-    var fxExpanded by remember { mutableStateOf(false) }
+    var activeDrawer by remember { mutableStateOf<InputDrawerTab?>(null) }
+    var lastDrawerTab by remember { mutableStateOf(InputDrawerTab.Vars) }
     var giacDebugEnabled by rememberSaveable { mutableStateOf(false) }
     var previewPlotData by remember { mutableStateOf(calcResult?.plotData.orEmpty()) }
 
@@ -127,44 +131,30 @@ fun MainCalculatorScreen(
     var showSpinner by remember { mutableStateOf(false) }
     fun trunc(s: String) = if (s.length > 200) s.take(200) + "…" else s
 
-    // Tokenizer — extract current identifier under cursor
-    // Triggers autocomplete only for identifiers starting with a letter (handles plot3d etc.)
-    fun currentWord(): String {
-        val text = input.text
-        val cursor = input.selection.start.coerceIn(0, text.length)
-        var s = cursor
-        while (s > 0 && text[s - 1].let { it.isLetterOrDigit() || it == '_' }) s--
-        var e = cursor
-        while (e < text.length && text[e].let { it.isLetterOrDigit() || it == '_' }) e++
-        val w = text.substring(s, e)
-        // identifier must start with a letter and contain at least one letter
-        return if (w.isNotEmpty() && w[0].isLetter() && w.any { it.isLetter() }) w else ""
-    }
-    fun wordRange(): Pair<Int, Int> {
-        val text = input.text
-        val cursor = input.selection.start.coerceIn(0, text.length)
-        var s = cursor
-        while (s > 0 && text[s - 1].let { it.isLetterOrDigit() || it == '_' }) s--
-        var e = cursor
-        while (e < text.length && text[e].let { it.isLetterOrDigit() || it == '_' }) e++
-        return s to e
+    val currentWordInfo = remember(editorState.root, editorState.cursor) {
+        editorState.currentWordWithRange()
     }
     var autocompleteVisible by remember { mutableStateOf(false) }
-    val acTransitionState = remember { androidx.compose.animation.core.MutableTransitionState(false) }
 
     var resultDialog by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    fun resultMath(calcResult: CalcResult): Pair<String, MathSource> =
-        if (!calcResult.isError && calcResult.latex.isNotBlank()) calcResult.latex to MathSource.Latex
-        else calcResult.primary to MathSource.Xcas
 
-    fun updateInput(next: TextFieldValue) {
-        input = next
-        onInputChange(next)
-        if (next.text.isEmpty() && result != null) {
+    fun resultDisplayArgs(calcResult: CalcResult): Triple<String, MathSource, String> =
+        if (!calcResult.isError && calcResult.astJson.isNotBlank()) {
+            Triple(calcResult.primary, MathSource.Xcas, calcResult.astJson)
+        } else if (!calcResult.isError && calcResult.latex.isNotBlank()) {
+            Triple(calcResult.latex, MathSource.Latex, "")
+        } else {
+            Triple(calcResult.primary, MathSource.Xcas, "")
+        }
+
+    fun updateEditor(next: MathEditorState) {
+        editorState = next
+        onStateChange(next)
+        if (next.isEmpty && result != null) {
             result = null
             resultDialog = false
             onResultChange(null)
@@ -175,33 +165,28 @@ fun MainCalculatorScreen(
         if (result?.isPlot == true) previewPlotData = result?.plotData.orEmpty()
     }
 
-LaunchedEffect(restoreExpression) {
+    LaunchedEffect(restoreExpression) {
         val expression = restoreExpression
         if (!expression.isNullOrBlank()) {
-            input = TextFieldValue(expression)
+            val restored = if ('□' in expression || expression.endsWith("()")) {
+                MathEditorState().insertTemplateString(expression)
+            } else {
+                val node = withContext(Dispatchers.Default) { GiacEngine.parseAst(expression) }
+                MathEditorState.fromMathNode(node)
+            }
+            updateEditor(restored)
             result = null
-            onInputChange(input)
             onResultChange(null)
             onRestoreConsumed()
         }
     }
 
     fun insert(text: String) {
-        val template = text.replace("\u25A1", "")
-        val firstPlaceholder = text.indexOf('\u25A1').takeIf { it >= 0 } ?: template.length
-        val start = input.selection.min
-        val end = input.selection.max
-        val next = input.text.replaceRange(start, end, template)
-        val proposedCursor = start + firstPlaceholder.coerceAtMost(template.length)
-        val adjusted = NaturalMathEditing.adjust(
-            input.text, input.selection.start, input.selection.end,
-            next, proposedCursor, proposedCursor
-        )
-        input = TextFieldValue(
-            adjusted.text,
-            selection = androidx.compose.ui.text.TextRange(adjusted.selectionStart, adjusted.selectionEnd)
-        )
-        onInputChange(input)
+        updateEditor(editorState.insertText(text))
+    }
+
+    fun insertTemplate(template: MathTemplate) {
+        updateEditor(editorState.insertTemplate(template))
     }
 
     fun extractHelpArg(input: String): String {
@@ -211,26 +196,19 @@ LaunchedEffect(restoreExpression) {
         val end = inner.lastIndexOf(')')
         if (end < 0) return inner.trim()
         inner = inner.substring(0, end).trim().trim('"')
-        // Strip trailing ()
         while (inner.endsWith("()")) inner = inner.removeSuffix("()")
         return inner
     }
 
     fun evaluate() {
-        val committed = NaturalMathEditing.commitInferredDelimiters(
-            input.text,
-            input.selection.start,
-            input.selection.end
-        )
-        if (committed.text != input.text) {
-            input = TextFieldValue(
-                committed.text,
-                selection = androidx.compose.ui.text.TextRange(committed.selectionStart, committed.selectionEnd)
-            )
-            onInputChange(input)
+        if (editorState.isEmpty || evaluating) return
+        val missingPath = editorState.firstEmptyRequiredSlot()
+        if (missingPath != null) {
+            updateEditor(editorState.moveCursorOnly(EditCursor(missingPath, 0)))
+            return
         }
-        val text = committed.text.trim()
-        if (text.isEmpty() || evaluating) return
+        val text = editorState.toGiac().trim()
+        if (text.isEmpty()) return
         if (text.startsWith("help(", ignoreCase = true)) {
             val arg = extractHelpArg(text)
             if (arg.isNotBlank() && arg.all { it.isLetterOrDigit() || it == '_' }) {
@@ -241,7 +219,6 @@ LaunchedEffect(restoreExpression) {
         evaluating = true
         showSpinner = false
         scope.launch {
-            // Show spinner after 2s of waiting
             val spinnerJob = launch {
                 delay(2000)
                 showSpinner = true
@@ -261,42 +238,103 @@ LaunchedEffect(restoreExpression) {
         }
     }
 
+    val segmentedModeBar: @Composable (Modifier) -> Unit = { modifier ->
+        BoxWithConstraints(
+            modifier = modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.surfaceVariant.copy(alpha = 0.45f))
+                .padding(2.dp)
+        ) {
+            val entries = EvalMode.entries
+            val segmentWidth = maxWidth / entries.size
+            val selectedIndex = entries.indexOf(mode).coerceAtLeast(0)
+            val indicatorOffset by animateDpAsState(
+                targetValue = segmentWidth * selectedIndex,
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium),
+                label = "modeIndicatorOffset"
+            )
+            Box(
+                modifier = Modifier
+                    .offset(x = indicatorOffset)
+                    .width(segmentWidth)
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.primary)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                entries.forEach { item ->
+                    val selected = mode == item
+                    val label = when (item) {
+                        EvalMode.Auto -> stringResource(R.string.eval_auto)
+                        EvalMode.Exact -> stringResource(R.string.eval_exact)
+                        EvalMode.Approx -> stringResource(R.string.eval_approx)
+                        EvalMode.RawXcas -> stringResource(R.string.eval_raw)
+                    }
+                    val textColor by animateColorAsState(
+                        targetValue = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                        animationSpec = tween(180),
+                        label = "modeTextColor"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(28.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { mode = item; onModeChange(item) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = textColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     val actionBar: @Composable (Modifier) -> Unit = { modifier ->
         Row(
-            modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            IconButton(
-                onClick = { giacDebugEnabled = !giacDebugEnabled },
-                modifier = Modifier
-                    .size(44.dp)
-                    .background(
-                        if (giacDebugEnabled) colors.primaryContainer else colors.background,
-                        RoundedCornerShape(12.dp)
-                    )
+            segmentedModeBar(Modifier.weight(1f))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    "DBG",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (giacDebugEnabled) colors.onPrimaryContainer else colors.onSurfaceVariant
+                ActionPillButton(
+                    text = "DBG",
+                    active = giacDebugEnabled,
+                    onClick = { giacDebugEnabled = !giacDebugEnabled }
                 )
-            }
-            IconButton(onClick = onNavigateScript, modifier = Modifier.size(40.dp)) {
-                Text("</>", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.primary)
-            }
-            IconButton(onClick = onNavigateTerminal, modifier = Modifier.size(40.dp)) {
-                Text(">_", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = colors.primary)
+                ActionPillButton(
+                    text = "</>",
+                    active = false,
+                    accentText = true,
+                    onClick = onNavigateScript
+                )
+                ActionPillButton(
+                    text = ">_",
+                    active = false,
+                    accentText = true,
+                    onClick = onNavigateTerminal
+                )
             }
         }
     }
 
     val displayArea: @Composable (Modifier, androidx.compose.ui.unit.Dp) -> Unit = { modifier, horizontalPadding ->
-        Column(
-            modifier = modifier.fillMaxWidth()
-        ) {
-            // Scrollable history
+        Column(modifier = modifier.fillMaxWidth()) {
             if (calcHistory.isNotEmpty()) {
                 LazyColumn(
                     state = listState,
@@ -311,9 +349,17 @@ LaunchedEffect(restoreExpression) {
                             horizontalAlignment = Alignment.End
                         ) {
                             NaturalMathView(
-                                source = line.input, fontSize = 13f,
+                                source = line.input,
+                                fontSize = 13f,
                                 color = colors.onSurface.copy(alpha = 0.5f),
-                                modifier = Modifier.fillMaxWidth().clickable { input = TextFieldValue(line.input); onInputChange(input) }
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        scope.launch {
+                                            val node = withContext(Dispatchers.Default) { GiacEngine.parseAst(line.input) }
+                                            updateEditor(MathEditorState.fromMathNode(node))
+                                        }
+                                    }
                             )
                             if (line.result.isPlot) {
                                 Text(
@@ -323,11 +369,26 @@ LaunchedEffect(restoreExpression) {
                                     modifier = Modifier.clickable { onPlotRequest(line.result.plotData) }.padding(vertical = 3.dp)
                                 )
                             } else {
-                                val (historyResultSource, historyResultKind) = resultMath(line.result)
+                                val (historySource, historyKind, historyAst) = resultDisplayArgs(line.result)
                                 NaturalMathView(
-                                    source = historyResultSource, sourceKind = historyResultKind, fontSize = 15f,
+                                    source = historySource,
+                                    sourceKind = historyKind,
+                                    astJson = historyAst,
+                                    fontSize = 15f,
                                     color = if (line.result.isError) colors.error.copy(alpha = 0.65f) else colors.primary.copy(alpha = 0.75f),
-                                    modifier = Modifier.fillMaxWidth().clickable { input = TextFieldValue(line.result.primary); onInputChange(input) }
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val node = MathAstCodec.fromJson(line.result.astJson)
+                                            if (node != null) {
+                                                updateEditor(MathEditorState.fromMathNode(node))
+                                            } else {
+                                                scope.launch {
+                                                    val parsed = withContext(Dispatchers.Default) { GiacEngine.parseAst(line.result.primary) }
+                                                    updateEditor(MathEditorState.fromMathNode(parsed))
+                                                }
+                                            }
+                                        }
                                 )
                             }
                             Spacer(Modifier.height(1.dp))
@@ -339,13 +400,11 @@ LaunchedEffect(restoreExpression) {
                 Spacer(Modifier.weight(1f))
             }
 
-            // Current input + result (pinned below history), autocomplete overlay
             Box(modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPadding)) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.End
                 ) {
-                    // Reserve space for autocomplete overlay when visible
                     if (autocompleteVisible) Spacer(Modifier.height(44.dp))
                     AnimatedVisibility(
                         visible = giacDebugEnabled,
@@ -353,101 +412,114 @@ LaunchedEffect(restoreExpression) {
                         exit = shrinkVertically() + fadeOut(),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        val engineCommand = ExpressionFormatter.toEngineInput(input.text)
+                        val engineCommand = editorState.toGiac()
                         GiacCommandDebugPanel(
                             command = engineCommand,
                             onCopy = { clipboard.setText(AnnotatedString(engineCommand)) }
                         )
                     }
-                AnimatedVisibility(
-                    visible = result?.isPlot == true,
-                    enter = expandVertically(
-                        animationSpec = spring(
-                            dampingRatio = 0.88f,
-                            stiffness = Spring.StiffnessMediumLow
+                    AnimatedVisibility(
+                        visible = result?.isPlot == true,
+                        enter = expandVertically(
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
+                            expandFrom = Alignment.Bottom
+                        ) + fadeIn(tween(180)) + scaleIn(
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
+                            initialScale = 0.96f,
+                            transformOrigin = TransformOrigin(0.5f, 1f)
                         ),
-                        expandFrom = Alignment.Bottom
-                    ) + fadeIn(tween(180)) + scaleIn(
-                        animationSpec = spring(
-                            dampingRatio = 0.88f,
-                            stiffness = Spring.StiffnessMediumLow
+                        exit = shrinkVertically(
+                            animationSpec = tween(210, easing = FastOutSlowInEasing),
+                            shrinkTowards = Alignment.Bottom
+                        ) + fadeOut(tween(150)) + scaleOut(
+                            animationSpec = tween(190, easing = FastOutSlowInEasing),
+                            targetScale = 0.97f,
+                            transformOrigin = TransformOrigin(0.5f, 1f)
                         ),
-                        initialScale = 0.96f,
-                        transformOrigin = TransformOrigin(0.5f, 1f)
-                    ),
-                    exit = shrinkVertically(
-                        animationSpec = tween(210, easing = FastOutSlowInEasing),
-                        shrinkTowards = Alignment.Bottom
-                    ) + fadeOut(tween(150)) + scaleOut(
-                        animationSpec = tween(190, easing = FastOutSlowInEasing),
-                        targetScale = 0.97f,
-                        transformOrigin = TransformOrigin(0.5f, 1f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    val displayedPlotData = result?.plotData
-                        ?.takeIf { result?.isPlot == true }
-                        ?: previewPlotData
-                    PlotPreviewCard(
-                        plotData = displayedPlotData,
-                        onClick = { onPlotRequest(displayedPlotData) },
-                        modifier = Modifier.padding(bottom = 6.dp)
-                    )
-                }
-Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    if (input.text.isNotEmpty()) Text("×", fontSize = 16.sp, color = colors.onSurface.copy(alpha = 0.3f), modifier = Modifier.clickable { updateInput(TextFieldValue("")) }.padding(end = 8.dp, bottom = 2.dp))
-                    NaturalMathEditor(
-                        value = input,
-                        onValueChange = ::updateInput,
-                        modifier = Modifier.weight(1f).heightIn(min = 52.dp),
-                        fontSize = 25f,
-                        syntaxHighlighting = syntaxHighlighting,
-                        onDone = { evaluate() }
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                if (result?.isPlot != true) {
-                    AnimatedContent(
-                        targetState = result?.let { resultMath(it) } ?: ("" to MathSource.Xcas),
-                        transitionSpec = { (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 8 }).togetherWith(fadeOut(tween(150))) },
-                        label = "result", modifier = Modifier.fillMaxWidth().clickable { if (result?.primary?.isNotBlank() == true) resultDialog = true }
-                    ) { (text, sourceKind) ->
-                        val resultSize = when { text.length > 40 -> 18.sp; text.length > 20 -> 22.sp; else -> 26.sp }
-                        NaturalMathView(
-                            source = text,
-                            sourceKind = sourceKind,
-                            fontSize = resultSize.value,
-                            color = if (result?.isError == true) colors.error else colors.primary,
-                            modifier = Modifier.fillMaxWidth(), minHeight = 42.dp
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val displayedPlotData = result?.plotData
+                            ?.takeIf { result?.isPlot == true }
+                            ?: previewPlotData
+                        PlotPreviewCard(
+                            plotData = displayedPlotData,
+                            onClick = { onPlotRequest(displayedPlotData) },
+                            modifier = Modifier.padding(bottom = 6.dp)
                         )
                     }
-                    result?.numeric?.takeIf { it.isNotBlank() && it != result?.primary && result?.isError != true }?.let { num ->
-                        val tn = result?.numericLatex?.takeIf { it.isNotBlank() } ?: trunc(num)
-                        val numericKind = if (result?.numericLatex.isNullOrBlank()) MathSource.Xcas else MathSource.Latex
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = true,
-                            enter = fadeIn(tween(250)) + slideInVertically(tween(250)) { it / 8 },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            NaturalMathView(tn, sourceKind = numericKind, fontSize = 14f, color = colors.onSurfaceVariant, modifier = Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        if (!editorState.isEmpty) {
+                            Text(
+                                "×",
+                                fontSize = 16.sp,
+                                color = colors.onSurface.copy(alpha = 0.35f),
+                                modifier = Modifier
+                                    .clickable { updateEditor(editorState.clear()) }
+                                    .padding(end = 8.dp, bottom = 2.dp)
+                            )
+                        }
+                        NaturalMathEditor(
+                            state = editorState,
+                            onStateChange = ::updateEditor,
+                            modifier = Modifier.weight(1f).heightIn(min = 56.dp),
+                            fontSize = 25f,
+                            syntaxHighlighting = syntaxHighlighting,
+                            onDone = { evaluate() }
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    if (result?.isPlot != true) {
+                        AnimatedContent(
+                            targetState = result?.let { resultDisplayArgs(it) } ?: Triple("", MathSource.Xcas, ""),
+                            transitionSpec = { (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 8 }).togetherWith(fadeOut(tween(150))) },
+                            label = "result",
+                            modifier = Modifier.fillMaxWidth().clickable { if (result?.primary?.isNotBlank() == true) resultDialog = true }
+                        ) { (text, sourceKind, astJson) ->
+                            val resultSize = when { text.length > 40 -> 18.sp; text.length > 20 -> 22.sp; else -> 26.sp }
+                            NaturalMathView(
+                                source = text,
+                                sourceKind = sourceKind,
+                                astJson = astJson,
+                                fontSize = resultSize.value,
+                                color = if (result?.isError == true) colors.error else colors.primary,
+                                modifier = Modifier.fillMaxWidth(),
+                                minHeight = 42.dp
+                            )
+                        }
+                        result?.numeric?.takeIf { it.isNotBlank() && it != result?.primary && result?.isError != true }?.let { num ->
+                            val hasAst = !result?.numericAstJson.isNullOrBlank()
+                            val tn = if (hasAst) num else result?.numericLatex?.takeIf { it.isNotBlank() } ?: trunc(num)
+                            val numericKind = if (result?.numericLatex.isNullOrBlank()) MathSource.Xcas else MathSource.Latex
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = true,
+                                enter = fadeIn(tween(250)) + slideInVertically(tween(250)) { it / 8 },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                NaturalMathView(
+                                    source = tn,
+                                    sourceKind = numericKind,
+                                    astJson = result?.numericAstJson.orEmpty(),
+                                    fontSize = 14f,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 }
-                } // end inner Column
 
-                // Autocomplete overlay — positioned at top-end, no layout impact
-                val word = currentWord()
+                val word = currentWordInfo?.first.orEmpty()
                 val helpReady = HelpParser.isReady.value
                 val autocompleteHints = remember(word, helpReady) {
-                    if (autocompleteEnabled && word.length >= 1) GiacEngine.helpSearchScored(word).take(8) else emptyList()
+                    if (autocompleteEnabled && word.isNotEmpty()) GiacEngine.helpSearchScored(word).take(8) else emptyList()
                 }
                 LaunchedEffect(word) {
-                    if (autocompleteEnabled) autocompleteVisible = word.length >= 1 && autocompleteHints.isNotEmpty()
+                    if (autocompleteEnabled) autocompleteVisible = word.isNotEmpty() && autocompleteHints.isNotEmpty()
                 }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = autocompleteVisible,
                     modifier = Modifier.align(Alignment.TopEnd),
-                    enter = fadeIn(tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)),
+                    enter = fadeIn(tween(200, easing = FastOutSlowInEasing)),
                     exit = androidx.compose.animation.ExitTransition.None
                 ) {
                     Row(
@@ -458,12 +530,10 @@ Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxW
                         autocompleteHints.forEach { hint ->
                             AssistChip(
                                 onClick = {
-                                    val (wStart, wEnd) = wordRange()
-                                    val replacement = hint.name + "()"
-                                    val newText = input.text.replaceRange(wStart, wEnd, replacement)
-                                    val cursorPos = wStart + replacement.length - 1
-                                    input = TextFieldValue(newText, selection = androidx.compose.ui.text.TextRange(cursorPos))
-                                    onInputChange(input)
+                                    val info = currentWordInfo
+                                    if (info != null) {
+                                        updateEditor(editorState.replaceWordWithCall(info.second, info.third, hint.name))
+                                    }
                                     autocompleteVisible = false
                                 },
                                 label = { Text(hint.name, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1) },
@@ -472,80 +542,206 @@ Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxW
                         }
                     }
                 }
-            } // end Box overlay
-        }
-    }
-
-    val modeSelector: @Composable (Modifier) -> Unit = { modifier ->
-        Row(
-            modifier = modifier.fillMaxWidth().padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            EvalMode.entries.forEach { item ->
-                FilterChip(selected = mode == item, onClick = { mode = item; onModeChange(item) }, label = { val label = when (item) { EvalMode.Auto -> stringResource(R.string.eval_auto); EvalMode.Exact -> stringResource(R.string.eval_exact); EvalMode.Approx -> stringResource(R.string.eval_approx); EvalMode.RawXcas -> stringResource(R.string.eval_raw) }
-                            Text(label, fontSize = 11.sp, maxLines = 1) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp), colors = FilterChipDefaults.filterChipColors(selectedContainerColor = colors.primary, selectedLabelColor = colors.onPrimary))
             }
         }
     }
 
-    val editingToolbar: @Composable (Modifier, Boolean) -> Unit = { modifier, compact ->
-        Row(
+    // Unified HP Prime / ClassWiz style Control Dock
+    val controlDock: @Composable (Modifier, Boolean) -> Unit = { modifier, compact ->
+        val view = LocalView.current
+        fun tapHaptic() = view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+
+        Surface(
             modifier = modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 1.dp)
-                .then(if (compact) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (compact) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween
+                .padding(horizontal = 10.dp, vertical = if (compact) 2.dp else 4.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = colors.surfaceVariant.copy(alpha = 0.36f)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AssistChip(onClick = { insert("help(□)") }, label = { Text("?", fontSize = 13.sp, fontWeight = FontWeight.Bold) }, shape = RoundedCornerShape(14.dp))
-                Spacer(Modifier.width(4.dp))
-                AssistChip(onClick = {
-                    val cursor = input.selection.start.coerceAtLeast(0)
-                    if (cursor > 0 || input.text.isNotEmpty()) {
-                        val moved = NaturalMathEditing.moveHorizontally(input.text, cursor, -1)
-                        input = TextFieldValue(moved.text, selection = androidx.compose.ui.text.TextRange(moved.selectionStart))
-                        onInputChange(input)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Row 1: D-Pad cluster + Undo/Help | Segmented Drawer Tabs
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp, vertical = if (compact) 3.dp else 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val arrowMinW = if (compact) 34f else 38f
+                    val arrowMinH = if (compact) 32f else 36f
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        // Tactile D-Pad cluster pill
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = colors.surface.copy(alpha = 0.72f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                DockIconButton("◀", fontSize = 14f, minWidth = arrowMinW, minHeight = arrowMinH) {
+                                    tapHaptic(); updateEditor(editorState.moveLeft())
+                                }
+                                DockIconButton("▲", fontSize = 12f, minWidth = arrowMinW, minHeight = arrowMinH) {
+                                    tapHaptic(); updateEditor(editorState.moveUp())
+                                }
+                                DockIconButton("▼", fontSize = 12f, minWidth = arrowMinW, minHeight = arrowMinH) {
+                                    tapHaptic(); updateEditor(editorState.moveDown())
+                                }
+                                DockIconButton("▶", fontSize = 14f, minWidth = arrowMinW, minHeight = arrowMinH) {
+                                    tapHaptic(); updateEditor(editorState.moveRight())
+                                }
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = colors.surface.copy(alpha = 0.72f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                DockIconButton("↶", enabled = editorState.canUndo, fontSize = 15f, minWidth = 34f, minHeight = arrowMinH) {
+                                    tapHaptic(); updateEditor(editorState.undo())
+                                }
+                                DockIconButton("?", fontSize = 14f, minWidth = 34f, minHeight = arrowMinH) {
+                                    tapHaptic(); insert("help(□)")
+                                }
+                            }
+                        }
                     }
-                }, label = { Text("◀", fontSize = 13.sp) }, shape = RoundedCornerShape(14.dp))
-                AssistChip(onClick = {
-                    val cursor = input.selection.end
-                    if (input.text.isNotEmpty()) {
-                        val moved = NaturalMathEditing.moveHorizontally(input.text, cursor, 1)
-                        input = TextFieldValue(moved.text, selection = androidx.compose.ui.text.TextRange(moved.selectionStart))
-                        onInputChange(input)
+
+                    Spacer(Modifier.width(6.dp))
+
+                    // Segmented Drawer Tabs
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.surface.copy(alpha = 0.6f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(
+                                InputDrawerTab.Vars to stringResource(R.string.panel_vars),
+                                InputDrawerTab.Fx to stringResource(R.string.panel_fx),
+                                InputDrawerTab.Functions to stringResource(R.string.panel_funcs)
+                            ).forEach { (tab, label) ->
+                                val selected = activeDrawer == tab
+                                val tabBg by animateColorAsState(
+                                    targetValue = if (selected) colors.primary else Color.Transparent,
+                                    animationSpec = tween(180),
+                                    label = "drawerTabBg"
+                                )
+                                val tabFg by animateColorAsState(
+                                    targetValue = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                                    animationSpec = tween(180),
+                                    label = "drawerTabFg"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 32.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(tabBg)
+                                        .clickable {
+                                            tapHaptic()
+                                            if (selected) {
+                                                activeDrawer = null
+                                            } else {
+                                                lastDrawerTab = tab
+                                                activeDrawer = tab
+                                            }
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = tabFg,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
-                }, label = { Text("▶", fontSize = 13.sp) }, shape = RoundedCornerShape(14.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AssistChip(onClick = { varsExpanded = !varsExpanded; fxExpanded = false; functionsExpanded = false }, label = { Text(stringResource(R.string.panel_vars), fontSize = 11.sp) }, shape = RoundedCornerShape(14.dp))
-                Spacer(Modifier.width(4.dp))
-                AssistChip(onClick = { fxExpanded = !fxExpanded; varsExpanded = false; functionsExpanded = false }, label = { Text(stringResource(R.string.panel_fx), fontSize = 11.sp) }, shape = RoundedCornerShape(14.dp))
-                Spacer(Modifier.width(4.dp))
-                AssistChip(onClick = { functionsExpanded = !functionsExpanded; varsExpanded = false; fxExpanded = false }, label = { Text(stringResource(R.string.panel_funcs), fontSize = 11.sp) }, shape = RoundedCornerShape(14.dp))
+                }
+
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = colors.outlineVariant.copy(alpha = 0.35f)
+                )
+
+                // Row 2: Natural 2-D Template Strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp, vertical = if (compact) 3.dp else 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (editorState.isInsideMatrix()) {
+                        TemplatePill("+R", accent = true) { tapHaptic(); updateEditor(editorState.matrixEdit(addRow = true)) }
+                        TemplatePill("+C", accent = true) { tapHaptic(); updateEditor(editorState.matrixEdit(addCol = true)) }
+                        TemplatePill("−R", accent = true) { tapHaptic(); updateEditor(editorState.matrixEdit(removeRow = true)) }
+                        TemplatePill("−C", accent = true) { tapHaptic(); updateEditor(editorState.matrixEdit(removeCol = true)) }
+                    }
+                    TEMPLATE_SHORTCUTS.forEach { (label, template) ->
+                        TemplatePill(label) {
+                            tapHaptic()
+                            insertTemplate(template)
+                        }
+                    }
+                }
             }
         }
     }
 
     val expandedInputPanel: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { maxHeight ->
-        AnimatedVisibility(visible = varsExpanded, enter = expandVertically(), exit = shrinkVertically()) {
-            Box(modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight).padding(horizontal = 10.dp)) {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    VarPanel(onInsert = ::insert)
-                }
-            }
-        }
-        AnimatedVisibility(visible = fxExpanded, enter = expandVertically(), exit = shrinkVertically()) {
-            Box(modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight).padding(horizontal = 10.dp)) {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    FxPanel(onInsert = ::insert)
-                }
-            }
-        }
-        AnimatedVisibility(visible = functionsExpanded, enter = expandVertically(), exit = shrinkVertically()) {
-            Box(modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight).padding(horizontal = 10.dp)) {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    FunctionsPanel(onInsert = ::insert)
+        AnimatedVisibility(
+            visible = activeDrawer != null,
+            enter = expandVertically(
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                expandFrom = Alignment.Top
+            ) + fadeIn(tween(180)),
+            exit = shrinkVertically(
+                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                shrinkTowards = Alignment.Top
+            ) + fadeOut(tween(150))
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight)
+                    .padding(horizontal = 10.dp)
+                    .padding(bottom = 4.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surfaceVariant.copy(alpha = 0.40f)
+            ) {
+                val renderedTab = activeDrawer ?: lastDrawerTab
+                AnimatedContent(
+                    targetState = renderedTab,
+                    transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(120))) },
+                    label = "drawerContent"
+                ) { tab ->
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(8.dp)
+                    ) {
+                        when (tab) {
+                            InputDrawerTab.Vars -> VarPanel(onInsert = ::insert)
+                            InputDrawerTab.Fx -> FxPanel(onInsert = ::insert)
+                            InputDrawerTab.Functions -> FunctionsPanel(onInsert = ::insert)
+                        }
+                    }
                 }
             }
         }
@@ -567,16 +763,14 @@ Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxW
                     row.forEach { key ->
                         val isWide = key.label == "0"
                         CalculatorKey(
-                            label = key.label, role = key.role,
+                            label = key.label,
+                            role = key.role,
                             onClick = {
                                 when (key.label) {
-                                    "AC" -> { updateInput(TextFieldValue("")); calcHistory.clear() }
-                                    "⌫" -> {
-                                        val edited = NaturalMathEditing.backspace(input.text, input.selection.start, input.selection.end)
-                                        updateInput(TextFieldValue(edited.text, selection = androidx.compose.ui.text.TextRange(edited.selectionStart)))
-                                    }
+                                    "AC" -> { updateEditor(editorState.clear()); calcHistory.clear() }
+                                    "⌫" -> updateEditor(editorState.backspace())
                                     "EXE" -> evaluate()
-                                    "\u00F7" -> insert("/")
+                                    "\u00F7" -> insertTemplate(MathTemplate.Fraction)
                                     "\u00D7" -> insert("\u00D7")
                                     "\u2212" -> insert("\u2212")
                                     "," -> insert(",")
@@ -586,9 +780,7 @@ Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxW
                             modifier = Modifier.weight(if (isWide) 2.1f else 1f),
                             compact = compact,
                             onLongClick = if (key.label == "⌫") {
-                                {
-                                    updateInput(TextFieldValue(""))
-                                }
+                                { updateEditor(editorState.clear()) }
                             } else null
                         )
                     }
@@ -614,9 +806,8 @@ Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxW
                         .background(colors.outlineVariant.copy(alpha = 0.55f))
                 )
                 Column(modifier = Modifier.weight(0.92f).fillMaxHeight().padding(top = 2.dp)) {
-                    modeSelector(Modifier)
-                    editingToolbar(Modifier, true)
-                    expandedInputPanel(72.dp)
+                    controlDock(Modifier, true)
+                    expandedInputPanel(76.dp)
                     keypad(Modifier.weight(1f), true)
                 }
             }
@@ -624,9 +815,8 @@ Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxW
             Column(modifier = Modifier.fillMaxSize().background(colors.background)) {
                 actionBar(Modifier)
                 displayArea(Modifier.weight(0.42f), 20.dp)
-                modeSelector(Modifier)
-                editingToolbar(Modifier, false)
-                expandedInputPanel(110.dp)
+                controlDock(Modifier, false)
+                expandedInputPanel(116.dp)
                 keypad(Modifier.weight(0.58f), false)
             }
         }
@@ -640,7 +830,6 @@ Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxW
             )
         }
 
-        // Loading spinner overlay on top of everything
         AnimatedVisibility(
             visible = showSpinner,
             enter = fadeIn(tween(200)),
@@ -653,7 +842,106 @@ Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxW
                 CircularProgressIndicator(color = colors.primary, strokeWidth = 3.dp)
             }
         }
-    } // end BoxWithConstraints
+    }
+}
+
+@Composable
+private fun ActionPillButton(
+    text: String,
+    active: Boolean,
+    accentText: Boolean = false,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = if (active) colors.primaryContainer else colors.surfaceVariant.copy(alpha = 0.45f)
+    ) {
+        Text(
+            text = text,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = when {
+                active -> colors.onPrimaryContainer
+                accentText -> colors.primary
+                else -> colors.onSurfaceVariant
+            },
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun DockIconButton(
+    label: String,
+    enabled: Boolean = true,
+    fontSize: Float = 13f,
+    minWidth: Float = 38f,
+    minHeight: Float = 36f,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = minWidth.dp, minHeight = minHeight.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = fontSize.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.28f)
+        )
+    }
+}
+
+@Composable
+private fun TemplatePill(label: String, accent: Boolean = false, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(9.dp),
+        color = if (accent) colors.primaryContainer else colors.surface.copy(alpha = 0.80f)
+    ) {
+        Text(
+            text = label,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (accent) colors.onPrimaryContainer else colors.onSurface,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+        )
+    }
+}
+
+@Composable
+private fun DrawerTokenPill(label: String, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(9.dp),
+        color = colors.surface.copy(alpha = 0.85f)
+    ) {
+        Text(
+            text = label,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = colors.onSurface,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        )
+    }
 }
 
 @Composable
@@ -703,7 +991,6 @@ private fun GiacCommandDebugPanel(command: String, onCopy: () -> Unit) {
     }
 }
 
-
 data class HistoryLine(
     val input: String,
     val result: CalcResult,
@@ -719,6 +1006,24 @@ private val CALCULATOR_KEY_ROWS = listOf(
     listOf(KeySpec("4", KeyRole.Number), KeySpec("5", KeyRole.Number), KeySpec("6", KeyRole.Number), KeySpec("\u2212", KeyRole.Operator)),
     listOf(KeySpec("1", KeyRole.Number), KeySpec("2", KeyRole.Number), KeySpec("3", KeyRole.Number), KeySpec("+", KeyRole.Operator)),
     listOf(KeySpec("0", KeyRole.Number), KeySpec(".", KeyRole.Number), KeySpec(",", KeyRole.Number), KeySpec("EXE", KeyRole.Equals))
+)
+
+private val TEMPLATE_SHORTCUTS = listOf(
+    "a/b" to MathTemplate.Fraction,
+    "x²" to MathTemplate.Square,
+    "xⁿ" to MathTemplate.Power,
+    "√□" to MathTemplate.Sqrt,
+    "ⁿ√" to MathTemplate.NthRoot,
+    "( )" to MathTemplate.Parens,
+    "|x|" to MathTemplate.Abs,
+    "∫dx" to MathTemplate.IntegralIndef,
+    "∫ₐᵇ" to MathTemplate.IntegralDef,
+    "∑" to MathTemplate.Summation,
+    "d/dx" to MathTemplate.Derivative,
+    "lim" to MathTemplate.Limit,
+    "[⋮]" to MathTemplate.Matrix2x2,
+    "xₙ" to MathTemplate.Subscript,
+    "Cₙᵏ" to MathTemplate.Binom
 )
 
 private val VAR_PANEL_ITEMS = listOf("x", "y", "z", "a", "b", "c", "n", "t", "k", "m", "pi", "e", ":=", ";", "(", ")", "[", "]", "{", "}", "->")
@@ -766,19 +1071,19 @@ private fun CalculatorKey(
     }
     Surface(
         modifier = modifier
-            .then(if (compact) Modifier.fillMaxSize() else Modifier.height(78.dp))
+            .then(if (compact) Modifier.fillMaxSize() else Modifier.height(74.dp))
             .combinedClickable(
-            onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                onClick()
-            },
-            onLongClick = onLongClick?.let { action ->
-                {
-                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    action()
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    onClick()
+                },
+                onLongClick = onLongClick?.let { action ->
+                    {
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        action()
+                    }
                 }
-            }
-        ),
+            ),
         shape = RoundedCornerShape(if (compact) 10.dp else 12.dp),
         color = bg,
         contentColor = fg
@@ -797,7 +1102,8 @@ private fun CalculatorKey(
                         else -> 21.sp
                     },
                     fontWeight = if (role == KeyRole.Equals || role == KeyRole.Number || label == ",") FontWeight.Medium else FontWeight.Normal,
-                    letterSpacing = 0.sp, textAlign = TextAlign.Center
+                    letterSpacing = 0.sp,
+                    textAlign = TextAlign.Center
                 )
             )
         }
@@ -807,9 +1113,9 @@ private fun CalculatorKey(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VarPanel(onInsert: (String) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         VAR_PANEL_ITEMS.forEach { v ->
-            AssistChip(onClick = { onInsert(v) }, label = { Text(v, fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium) }, shape = RoundedCornerShape(12.dp))
+            DrawerTokenPill(v) { onInsert(v) }
         }
     }
 }
@@ -817,10 +1123,10 @@ private fun VarPanel(onInsert: (String) -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FxPanel(onInsert: (String) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         FX_PANEL_ITEMS.forEach { (template, _) ->
             val short = template.replace("\u25A1", "")
-            AssistChip(onClick = { onInsert(template) }, label = { Text(short, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }, shape = RoundedCornerShape(12.dp))
+            DrawerTokenPill(short) { onInsert(template) }
         }
     }
 }
@@ -828,10 +1134,10 @@ private fun FxPanel(onInsert: (String) -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FunctionsPanel(onInsert: (String) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         FUNCTIONS_PANEL_ITEMS.forEach { template ->
             val short = template.replace("\u25A1", "").take(18)
-            AssistChip(onClick = { onInsert(template) }, label = { Text(short, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }, shape = RoundedCornerShape(12.dp))
+            DrawerTokenPill(short) { onInsert(template) }
         }
     }
 }

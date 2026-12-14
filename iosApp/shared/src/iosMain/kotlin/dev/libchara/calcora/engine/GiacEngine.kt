@@ -7,6 +7,7 @@ import dev.libchara.calcora.native.calcora_engine_evaluate
 import dev.libchara.calcora.native.calcora_engine_help
 import dev.libchara.calcora.native.calcora_engine_init
 import dev.libchara.calcora.native.calcora_engine_interrupt
+import dev.libchara.calcora.native.calcora_engine_parse_ast
 import dev.libchara.calcora.native.calcora_engine_plot_sample
 import dev.libchara.calcora.native.calcora_engine_reset
 import dev.libchara.calcora.native.calcora_engine_set_language
@@ -40,6 +41,17 @@ object GiacEngine {
     }
 
     fun evaluateRawXcas(input: String): CalcResult = evaluate(input, EvalMode.RawXcas)
+
+    fun parseAst(expr: String): MathNode {
+        if (expr.isBlank()) return MathNode.Text("")
+        if (init()) {
+            val normalized = ExpressionFormatter.toEngineInput(expr)
+            val astRaw = calcora_engine_parse_ast(normalized)?.toKString().orEmpty()
+            MathAstCodec.fromJson(astRaw)?.let { return it }
+        }
+        return NaturalMath.parse(expr)
+    }
+
     fun resetSession() { if (init()) calcora_engine_reset() }
     fun interrupt() { if (init()) calcora_engine_interrupt() }
     fun version(): String = if (init()) calcora_engine_version()?.toKString().orEmpty() else "native unavailable"
@@ -65,14 +77,23 @@ object GiacEngine {
     fun plotSample(
         expr: String, varName: String = "x", xmin: Double = -10.0,
         xmax: Double = 10.0, samples: Int = 500
-    ): List<Pair<Double, Double>> {
+    ): List<Pair<Double, Double>> =
+        plotSampleNullable(expr, varName, xmin, xmax, samples).mapNotNull { (x, y) -> y?.let { x to it } }
+
+    fun plotSampleNullable(
+        expr: String, varName: String = "x", xmin: Double = -10.0,
+        xmax: Double = 10.0, samples: Int = 500
+    ): List<Pair<Double, Double?>> {
         if (!init()) return emptyList()
         val raw = calcora_engine_plot_sample(expr, varName, xmin, xmax, samples)
             ?.toKString().orEmpty()
         return runCatching {
             val array = JSONArray(raw)
             List(array.length()) { index ->
-                array.getJSONArray(index).let { it.getDouble(0) to it.getDouble(1) }
+                val pt = array.getJSONArray(index)
+                val x = pt.getDouble(0)
+                val y = if (pt.isNull(1)) null else pt.optDouble(1, Double.NaN).takeIf { it.isFinite() }
+                x to y
             }
         }.getOrDefault(emptyList())
     }
@@ -87,6 +108,7 @@ object GiacEngine {
         CalcResult(
             input = input, symbolic = json.optString("symbolic"), numeric = json.optString("numeric"),
             latex = json.optString("latex"), numericLatex = json.optString("numericLatex"),
+            astJson = json.optString("astJson"), numericAstJson = json.optString("numericAstJson"),
             error = json.optString("error").takeIf(String::isNotBlank), mode = mode,
             backend = json.optString("backend", "native"), isPlot = json.optBoolean("isGraphic"),
             plotData = json.optString("plotData")

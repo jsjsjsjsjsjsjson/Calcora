@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,42 +23,39 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.res.stringResource
 import dev.libchara.calcora.R
-import dev.libchara.calcora.engine.HelpEntry
 import dev.libchara.calcora.engine.HelpParser
 
 private data class HelpCategory(
@@ -68,28 +66,67 @@ private data class HelpCategory(
 )
 
 private val HELP_CATEGORIES = listOf(
-    HelpCategory("x²", R.string.help_category_algebra, R.string.help_category_algebra_desc,
-        listOf("solve", "factor", "expand", "simplify", "subst", "normal")),
-    HelpCategory("∫", R.string.help_category_calculus, R.string.help_category_calculus_desc,
-        listOf("diff", "integrate", "limit", "sum", "series")),
-    HelpCategory("⌁", R.string.help_category_plotting, R.string.help_category_plotting_desc,
-        listOf("plot", "plotfunc", "plotparam", "plot3d", "listplot")),
-    HelpCategory("▦", R.string.help_category_linear_algebra, R.string.help_category_linear_algebra_desc,
-        listOf("matrix", "det", "inv", "rank", "eigenvals")),
-    HelpCategory("Σ", R.string.help_category_statistics, R.string.help_category_statistics_desc,
-        listOf("mean", "median", "stddev", "variance", "quartile1")),
-    HelpCategory("{ }", R.string.help_category_lists, R.string.help_category_lists_desc,
-        listOf("makelist", "seq", "map", "select", "sort", "size"))
+    HelpCategory(
+        "x²", R.string.help_category_algebra, R.string.help_category_algebra_desc,
+        listOf(
+            "solve", "fsolve", "csolve", "linsolve", "factor", "cfactor",
+            "expand", "simplify", "normal", "ratnormal", "partfrac", "subst",
+            "collect", "tcollect", "trigexpand", "trigsimplify", "lin", "proot"
+        )
+    ),
+    HelpCategory(
+        "∫", R.string.help_category_calculus, R.string.help_category_calculus_desc,
+        listOf(
+            "diff", "integrate", "limit", "sum", "product", "series", "taylor",
+            "desolve", "odeplot", "grad", "hessian", "curl", "divergence",
+            "laplace", "ilaplace", "ztrans", "invztrans", "fourier"
+        )
+    ),
+    HelpCategory(
+        "⌁", R.string.help_category_plotting, R.string.help_category_plotting_desc,
+        listOf(
+            "plot", "plotfunc", "plotparam", "plotpolar", "plotimplicit",
+            "plotcontour", "plotfield", "plotode", "plot3d", "listplot",
+            "histogram", "barplot", "circle", "line", "segment", "vector",
+            "polygon", "point"
+        )
+    ),
+    HelpCategory(
+        "▦", R.string.help_category_linear_algebra, R.string.help_category_linear_algebra_desc,
+        listOf(
+            "matrix", "makemat", "idn", "tran", "transpose", "det", "inv",
+            "rank", "rref", "ker", "image", "eigenvals", "eigenvects",
+            "jordan", "svd", "lu", "qr", "cholesky", "cross", "dot", "norm"
+        )
+    ),
+    HelpCategory(
+        "Σ", R.string.help_category_statistics, R.string.help_category_statistics_desc,
+        listOf(
+            "mean", "median", "stddev", "variance", "quartile1", "quartile3",
+            "quantile", "linear_regression", "binomial", "normald", "normald_cdf",
+            "poisson", "rand", "comb", "perm", "factorial"
+        )
+    ),
+    HelpCategory(
+        "{ }", R.string.help_category_lists, R.string.help_category_lists_desc,
+        listOf("makelist", "seq", "map", "select", "sort", "size", "concat", "zip", "fft", "ifft")
+    ),
+    HelpCategory(
+        "ℤ", R.string.help_category_number_theory, R.string.help_category_number_theory_desc,
+        listOf("ifactor", "isprime", "nextprime", "gcd", "lcm", "iegcd", "mod", "iquo", "irem")
+    ),
+    HelpCategory(
+        "ℂ", R.string.help_category_complex, R.string.help_category_complex_desc,
+        listOf("re", "im", "abs", "arg", "conj", "exp2trig", "trig2exp", "erf", "floor", "ceil", "round")
+    )
 )
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HelpScreen(
     contentPadding: PaddingValues,
     initialFunc: String?,
     onInsert: (String) -> Unit
 ) {
-    val colors = MaterialTheme.colorScheme
     val helpReady = HelpParser.isReady.value
     var query by rememberSaveable { mutableStateOf("") }
     var selectedName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -164,7 +201,6 @@ fun HelpScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HelpBrowser(
     query: String,
@@ -176,23 +212,50 @@ private fun HelpBrowser(
     onBackFromAll: () -> Unit,
     onOpenEntry: (String) -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
+    val commandCount = remember(helpReady) { HelpParser.getAllNames().size }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        // Unified header matching HistoryScreen & SettingsScreen
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 8.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = stringResource(R.string.help_title),
-                style = MaterialTheme.typography.headlineSmall,
-                maxLines = 1,
-                modifier = Modifier.weight(1f)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.help_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 1
+                )
+                if (helpReady && query.isBlank() && !showAll) {
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onShowAll),
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.surfaceVariant.copy(alpha = 0.55f)
+                    ) {
+                        Text(
+                            text = "${stringResource(R.string.help_all_commands)} ($commandCount)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
             HelpSearchField(
                 query = query,
                 onQueryChange = onQueryChange,
                 onSearch = { results.firstOrNull()?.let { onOpenEntry(it.name) } },
-                modifier = Modifier.width(236.dp)
+                modifier = Modifier.fillMaxWidth()
             )
         }
 
@@ -204,7 +267,7 @@ private fun HelpBrowser(
                 onBackFromAll = onBackFromAll,
                 onOpenEntry = onOpenEntry
             )
-            else -> HelpHome(onShowAll = onShowAll, onOpenEntry = onOpenEntry)
+            else -> HelpHome(onOpenEntry = onOpenEntry)
         }
     }
 }
@@ -216,120 +279,170 @@ private fun HelpSearchField(
     onSearch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    OutlinedTextField(
-        value = query,
-        onValueChange = onQueryChange,
+    val colors = MaterialTheme.colorScheme
+    Surface(
         modifier = modifier,
-        singleLine = true,
-        shape = RoundedCornerShape(18.dp),
-        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-        placeholder = { Text(stringResource(R.string.help_search_hint)) },
-        leadingIcon = {
-            Text("⌕", fontSize = 25.sp, color = MaterialTheme.colorScheme.primary)
-        },
-        trailingIcon = if (query.isNotEmpty()) {
-            {
-                IconButton(onClick = { onQueryChange("") }) {
-                    Text("×", fontSize = 22.sp)
+        shape = RoundedCornerShape(12.dp),
+        color = colors.surfaceVariant.copy(alpha = 0.50f)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("⌕", fontSize = 18.sp, color = colors.primary)
+            Box(modifier = Modifier.weight(1f)) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.help_search_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant.copy(alpha = 0.65f)
+                    )
                 }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.onSurface
+                    ),
+                    cursorBrush = SolidColor(colors.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch() })
+                )
             }
-        } else null,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onSearch() })
-    )
+            if (query.isNotEmpty()) {
+                Text(
+                    text = "×",
+                    fontSize = 18.sp,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onQueryChange("") }
+                        .padding(horizontal = 4.dp)
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HelpHome(onShowAll: () -> Unit, onOpenEntry: (String) -> Unit) {
+private fun HelpHome(onOpenEntry: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
     val availableCategories = remember(HelpParser.isReady.value) {
         HELP_CATEGORIES.map { category ->
             category.copy(commands = category.commands.filter { HelpParser.lookup(it) != null })
         }.filter { it.commands.isNotEmpty() }
     }
-    val commandCount = remember(HelpParser.isReady.value) { HelpParser.getAllNames().size }
+    val expandedMap = remember { mutableStateMapOf<Int, Boolean>() }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
             Text(
                 text = stringResource(R.string.help_explore),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(bottom = 2.dp)
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
             )
         }
         items(availableCategories, key = { it.title }) { category ->
+            val isExpanded = expandedMap[category.title] == true
+            val limit = 9
+            val visibleCommands = if (isExpanded || category.commands.size <= limit) {
+                category.commands
+            } else {
+                category.commands.take(limit)
+            }
+
             ElevatedCard(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                )
+                shape = RoundedCornerShape(12.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(42.dp)
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.primaryContainer),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = category.symbol,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
+                            Text(
+                                text = category.symbol,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = colors.onPrimaryContainer
+                            )
                         }
-                        Column(modifier = Modifier.padding(start = 12.dp)) {
+                        Column(modifier = Modifier.padding(start = 12.dp).weight(1f)) {
                             Text(stringResource(category.title), style = MaterialTheme.typography.titleMedium)
                             Text(
                                 stringResource(category.description),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = colors.onSurfaceVariant
                             )
                         }
+                        Text(
+                            text = "${category.commands.size}",
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurfaceVariant
+                        )
                     }
                     FlowRow(
                         modifier = Modifier.padding(top = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        category.commands.forEach { command ->
-                            AssistChip(
-                                onClick = { onOpenEntry(command) },
-                                label = { Text(command, fontFamily = FontFamily.Monospace) },
-                                shape = RoundedCornerShape(12.dp)
-                            )
+                        visibleCommands.forEach { command ->
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable { onOpenEntry(command) },
+                                shape = RoundedCornerShape(9.dp),
+                                color = colors.surfaceVariant.copy(alpha = 0.55f)
+                            ) {
+                                Text(
+                                    text = command,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    color = colors.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        if (category.commands.size > limit) {
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable { expandedMap[category.title] = !isExpanded },
+                                shape = RoundedCornerShape(9.dp),
+                                color = colors.primaryContainer.copy(alpha = 0.65f)
+                            ) {
+                                Text(
+                                    text = if (isExpanded) "−" else "+${category.commands.size - limit}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
-                }
-            }
-        }
-        item {
-            Surface(
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onShowAll),
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.help_all_commands), style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            stringResource(R.string.help_command_count, commandCount),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text("→", fontSize = 22.sp, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -344,10 +457,11 @@ private fun HelpResults(
     onBackFromAll: () -> Unit,
     onOpenEntry: (String) -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     if (results.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
-                Text("⌕", fontSize = 40.sp, color = MaterialTheme.colorScheme.outline)
+                Text("⌕", fontSize = 36.sp, color = colors.outline)
                 Text(
                     stringResource(R.string.help_no_matches_title),
                     style = MaterialTheme.typography.titleMedium,
@@ -356,7 +470,7 @@ private fun HelpResults(
                 Text(
                     stringResource(R.string.help_no_matches_desc),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp)
                 )
             }
@@ -366,7 +480,7 @@ private fun HelpResults(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
@@ -379,19 +493,20 @@ private fun HelpResults(
                 Text(
                     stringResource(R.string.help_result_count, results.size),
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = colors.onSurfaceVariant
                 )
             }
         }
         items(results, key = { it.name }) { scored ->
             val entry = remember(scored.name) { HelpParser.lookup(scored.name) }
-            Surface(
-                modifier = Modifier.fillMaxWidth().clickable { onOpenEntry(scored.name) },
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow
+            ElevatedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenEntry(scored.name) },
+                shape = RoundedCornerShape(12.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -399,14 +514,14 @@ private fun HelpResults(
                             text = scored.name,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = colors.primary
                         )
                         entry?.signature?.takeIf(String::isNotBlank)?.let { signature ->
                             Text(
-                                text = "$scored.name($signature)",
+                                text = "${scored.name}($signature)",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = colors.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = 2.dp)
@@ -416,14 +531,14 @@ private fun HelpResults(
                             Text(
                                 text = description,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = colors.onSurfaceVariant,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(top = 5.dp)
+                                modifier = Modifier.padding(top = 4.dp)
                             )
                         }
                     }
-                    Text("›", fontSize = 24.sp, color = MaterialTheme.colorScheme.outline)
+                    Text("›", fontSize = 22.sp, color = colors.outline)
                 }
             }
         }

@@ -15,11 +15,12 @@ data class HistoryEntry(
     val numeric: String,
     val latex: String = "",
     val numericLatex: String = "",
+    val astJson: String = "",
+    val numericAstJson: String = "",
     val mode: EvalMode,
     val timestamp: Long,
     val isPlot: Boolean = false,
-    val plotData: String = "",
-    
+    val plotData: String = ""
 ) {
     val formattedTime: String by lazy(LazyThreadSafetyMode.NONE) {
         DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(timestamp))
@@ -43,11 +44,12 @@ class HistoryStore(context: Context) {
                         numeric = item.optString("numeric"),
                         latex = item.optString("latex"),
                         numericLatex = item.optString("numericLatex"),
+                        astJson = item.optString("astJson"),
+                        numericAstJson = item.optString("numericAstJson"),
                         mode = EvalMode.fromName(item.optString("mode")),
                         timestamp = item.optLong("timestamp"),
                         isPlot = item.optBoolean("isPlot", false),
-                        plotData = item.optString("plotData", ""),
-                        
+                        plotData = item.optString("plotData", "")
                     )
                 )
             }
@@ -64,11 +66,12 @@ class HistoryStore(context: Context) {
             numeric = result.numeric,
             latex = result.latex,
             numericLatex = result.numericLatex,
+            astJson = result.astJson,
+            numericAstJson = result.numericAstJson,
             mode = result.mode,
             timestamp = now,
             isPlot = result.isPlot,
-            plotData = result.plotData,
-            
+            plotData = result.plotData
         )
         val updated = listOf(next) + load().filterNot { it.expression == result.input && it.result == result.primary }
         val limited = updated.take(maxItems)
@@ -97,11 +100,12 @@ class HistoryStore(context: Context) {
                     .put("numeric", item.numeric)
                     .put("latex", item.latex)
                     .put("numericLatex", item.numericLatex)
+                    .put("astJson", item.astJson)
+                    .put("numericAstJson", item.numericAstJson)
                     .put("mode", item.mode.name)
                     .put("timestamp", item.timestamp)
                     .put("isPlot", item.isPlot)
                     .put("plotData", item.plotData)
-                    
             )
         }
         prefs.edit().putString(KEY, array.toString()).apply()

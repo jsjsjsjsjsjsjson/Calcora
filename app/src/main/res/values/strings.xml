@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">Calcora</string>
     <string name="tab_calc">Calc</string>
+    <string name="tab_graph">Graph</string>
     <string name="tab_term">Term</string>
     <string name="tab_help">Help</string>
     <string name="tab_hist">Hist</string>
@@ -21,6 +22,15 @@
     <string name="btn_reset">Reset</string>
     <string name="btn_grid">Grid</string>
     <string name="btn_no_grid">No Grid</string>
+    <string name="btn_trace">Trace</string>
+    <string name="btn_fit">Fit</string>
+    <string name="btn_aspect_equal">1:1</string>
+    <string name="btn_aspect_auto">Auto</string>
+    <string name="plot_empty">No plottable data</string>
+    <string name="graph_exprs">f(x)</string>
+    <string name="graph_add_hint">Enter f(x) or plot command, e.g. sin(x)</string>
+    <string name="graph_plot_btn">Plot</string>
+    <string name="graph_empty_hint">Add an expression above or tap a preset</string>
     <string name="btn_back">Back</string>
     <string name="help_title">Help</string>
     <string name="help_search_hint">Search commands…</string>
@@ -51,6 +61,10 @@
     <string name="help_category_statistics_desc">Summary measures and distributions</string>
     <string name="help_category_lists">Lists and sequences</string>
     <string name="help_category_lists_desc">Create, filter and transform collections</string>
+    <string name="help_category_number_theory">Number theory</string>
+    <string name="help_category_number_theory_desc">Primes, divisors and modular arithmetic</string>
+    <string name="help_category_complex">Complex &amp; special</string>
+    <string name="help_category_complex_desc">Complex numbers, trig transforms and rounding</string>
     <string name="help_desc">Description</string>
     <string name="help_related">Related</string>
     <string name="help_examples">Examples</string>

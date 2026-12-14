@@ -18,6 +18,8 @@ data class HistoryEntry(
     val numeric: String,
     val latex: String = "",
     val numericLatex: String = "",
+    val astJson: String = "",
+    val numericAstJson: String = "",
     val mode: EvalMode,
     val timestamp: Long,
     val isPlot: Boolean = false,
@@ -44,6 +46,7 @@ class HistoryStore(@Suppress("UNUSED_PARAMETER") context: Any? = null) {
                     id = item.optLong("id"), expression = item.optString("expression"),
                     result = item.optString("result"), numeric = item.optString("numeric"),
                     latex = item.optString("latex"), numericLatex = item.optString("numericLatex"),
+                    astJson = item.optString("astJson"), numericAstJson = item.optString("numericAstJson"),
                     mode = EvalMode.fromName(item.optString("mode")), timestamp = item.optLong("timestamp"),
                     isPlot = item.optBoolean("isPlot"), plotData = item.optString("plotData")
                 ))
@@ -55,7 +58,8 @@ class HistoryStore(@Suppress("UNUSED_PARAMETER") context: Any? = null) {
         if (result.input.isBlank()) return load()
         val now = (NSDate().timeIntervalSince1970 * 1000).toLong()
         val next = HistoryEntry(now, result.input, result.primary, result.numeric,
-            result.latex, result.numericLatex, result.mode, now, result.isPlot, result.plotData)
+            result.latex, result.numericLatex, result.astJson, result.numericAstJson,
+            result.mode, now, result.isPlot, result.plotData)
         return (listOf(next) + load().filterNot {
             it.expression == result.input && it.result == result.primary
         }).take(maxItems).also(::save)
@@ -71,7 +75,8 @@ class HistoryStore(@Suppress("UNUSED_PARAMETER") context: Any? = null) {
         items.forEach { item ->
             array.put(JSONObject().put("id", item.id).put("expression", item.expression)
                 .put("result", item.result).put("numeric", item.numeric).put("latex", item.latex)
-                .put("numericLatex", item.numericLatex).put("mode", item.mode.name)
+                .put("numericLatex", item.numericLatex).put("astJson", item.astJson)
+                .put("numericAstJson", item.numericAstJson).put("mode", item.mode.name)
                 .put("timestamp", item.timestamp).put("isPlot", item.isPlot).put("plotData", item.plotData))
         }
         defaults.setObject(array.toString(), KEY)

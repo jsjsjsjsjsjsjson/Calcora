@@ -5,19 +5,26 @@
 
 #if CALCULATORPLUS_WITH_GIAC
 #include "giac/gen.h"
+#include "giac/unary.h"
 #include "giac/prog.h"
 #include "giac/usual.h"
 #include "giac/subst.h"
 #include "giac/plot.h"
 #include "giac/plot3d.h"
 #include "giac/tex.h"
+#include "giac/derive.h"
+#include "giac/intg.h"
+#include "giac/series.h"
+#include "giac/rpn.h"
+#include "giac/ti89.h"
+#include "giac/vecteur.h"
+#include "giac/sparse.h"
 #endif
 
 #include <algorithm>
 #include <cmath>
 #include <cctype>
 #include <cstring>
-
 
 #include <atomic>
 #include <iomanip>
@@ -57,14 +64,20 @@ std::string compact(std::string value) {
 
 std::string json_escape(const std::string &value) {
     std::ostringstream out;
-    for (char c: value) {
+    for (unsigned char uc : value) {
+        char c = static_cast<char>(uc);
         switch (c) {
             case '\\': out << "\\\\"; break;
             case '"': out << "\\\""; break;
             case '\n': out << "\\n"; break;
             case '\r': out << "\\r"; break;
             case '\t': out << "\\t"; break;
-            default: out << c;
+            default:
+                if (uc < 0x20) {
+                    out << "\\u" << std::hex << std::setw(4) << std::setfill('0') << static_cast<int>(uc) << std::dec;
+                } else {
+                    out << c;
+                }
         }
     }
     return out.str();
@@ -83,9 +96,713 @@ std::string format_double(double value) {
 }
 
 #if CALCULATORPLUS_WITH_GIAC
-// Extract plot data from giac's actual graphic output.
-// Returns a JSON array of curve objects:
-// [{"var":"x","xmin":-5,"xmax":5,"pts":[[x1,y1],[x2,y2],...]}, ...]
+
+// ============================================================================
+// Direct Giac AST -> MathNode JSON serializer
+// ============================================================================
+
+static std::string ast_txt(const std::string &value) {
+    return "{\"t\":\"txt\",\"v\":\"" + json_escape(value) + "\"}";
+}
+
+static std::string ast_row(const std::vector<std::string> &items) {
+    if (items.empty()) return ast_txt("");
+    if (items.size() == 1) return items[0];
+    std::ostringstream out;
+    out << "{\"t\":\"row\",\"items\":[";
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (i) out << ",";
+        out << items[i];
+    }
+    out << "]}";
+    return out.str();
+}
+
+static std::string ast_frac(const std::string &num, const std::string &den) {
+    return "{\"t\":\"frac\",\"num\":" + num + ",\"den\":" + den + "}";
+}
+
+static std::string ast_scr(const std::string &base, const std::string &sup, const std::string &sub) {
+    std::ostringstream out;
+    out << "{\"t\":\"scr\",\"base\":" << base;
+    if (!sup.empty()) out << ",\"sup\":" << sup;
+    if (!sub.empty()) out << ",\"sub\":" << sub;
+    out << "}";
+    return out.str();
+}
+
+static std::string ast_root(const std::string &rad, const std::string &idx = "") {
+    std::ostringstream out;
+    out << "{\"t\":\"root\",\"rad\":" << rad;
+    if (!idx.empty()) out << ",\"idx\":" << idx;
+    out << "}";
+    return out.str();
+}
+
+static std::string ast_del(const std::string &left, const std::string &content, const std::string &right) {
+    return "{\"t\":\"del\",\"l\":\"" + json_escape(left) + "\",\"c\":" + content + ",\"r\":\"" + json_escape(right) + "\"}";
+}
+
+static std::string pretty_identifier(const std::string &raw) {
+    if (raw == "pi") return "π";
+    if (raw == "infinity" || raw == "inf") return "∞";
+    if (raw == "euler_gamma") return "γ";
+    if (raw == "alpha") return "α";
+    if (raw == "beta") return "β";
+    if (raw == "gamma") return "γ";
+    if (raw == "delta") return "δ";
+    if (raw == "epsilon") return "ε";
+    if (raw == "zeta") return "ζ";
+    if (raw == "eta") return "η";
+    if (raw == "theta") return "θ";
+    if (raw == "iota") return "ι";
+    if (raw == "kappa") return "κ";
+    if (raw == "lambda") return "λ";
+    if (raw == "mu") return "μ";
+    if (raw == "nu") return "ν";
+    if (raw == "xi") return "ξ";
+    if (raw == "rho") return "ρ";
+    if (raw == "sigma") return "σ";
+    if (raw == "tau") return "τ";
+    if (raw == "phi") return "φ";
+    if (raw == "chi") return "χ";
+    if (raw == "psi") return "ψ";
+    if (raw == "omega") return "ω";
+    if (raw == "Gamma") return "Γ";
+    if (raw == "Delta") return "Δ";
+    if (raw == "Theta") return "Θ";
+    if (raw == "Lambda") return "Λ";
+    if (raw == "Sigma") return "Σ";
+    if (raw == "Phi") return "Φ";
+    if (raw == "Psi") return "Ψ";
+    if (raw == "Omega") return "Ω";
+    return raw;
+}
+
+static bool is_negative_numeric_gen(const giac::gen &g, giac::context *ctx) {
+    if (g.type == giac::_INT_) return g.val < 0;
+    if (g.type == giac::_DOUBLE_) return g._DOUBLE_val < 0;
+    if (g.type == giac::_ZINT || g.type == giac::_REAL || g.type == giac::_FLOAT_) {
+        return giac::is_strictly_positive(-g, ctx);
+    }
+    if (g.type == giac::_FRAC && g._FRACptr) {
+        return is_negative_numeric_gen(g._FRACptr->num, ctx);
+    }
+    return false;
+}
+
+static bool is_compound_add_or_rel(const giac::gen &g) {
+    if (g.type != giac::_SYMB) return false;
+    const giac::unary_function_ptr &u = g._SYMBptr->sommet;
+    return u == giac::at_plus || u == giac::at_binary_minus ||
+           u == giac::at_equal || u == giac::at_equal2 ||
+           u == giac::at_different || u == giac::at_inferieur_strict ||
+           u == giac::at_inferieur_egal || u == giac::at_superieur_strict ||
+           u == giac::at_superieur_egal || u == giac::at_sto ||
+           u == giac::at_program || u == giac::at_and || u == giac::at_ou ||
+           u == giac::at_xor || u == giac::at_interval || u == giac::at_pourcent;
+}
+
+static bool needs_pow_parens(const giac::gen &base, giac::context *ctx) {
+    if (is_negative_numeric_gen(base, ctx)) return true;
+    if (base.type == giac::_FRAC || base.type == giac::_CPLX) return true;
+    if (base.type == giac::_SYMB) {
+        const giac::unary_function_ptr &u = base._SYMBptr->sommet;
+        if (u == giac::at_neg || u == giac::at_plus || u == giac::at_prod ||
+            u == giac::at_division || u == giac::at_inv || u == giac::at_pow ||
+            u == giac::at_exp || u == giac::at_factorial) {
+            return true;
+        }
+        // Trig/function calls like sin(x)^2 -> (sin(x))^2 so it's unambiguous
+        return true;
+    }
+    return false;
+}
+
+static bool factor_starts_with_number(const giac::gen &g, giac::context *ctx) {
+    if (g.type == giac::_INT_ || g.type == giac::_ZINT || g.type == giac::_DOUBLE_ ||
+        g.type == giac::_REAL || g.type == giac::_FLOAT_ || g.type == giac::_FRAC) {
+        return true;
+    }
+    if (g.type == giac::_SYMB && g._SYMBptr->sommet == giac::at_pow &&
+        g._SYMBptr->feuille.type == giac::_VECT && !g._SYMBptr->feuille._VECTptr->empty()) {
+        return factor_starts_with_number(g._SYMBptr->feuille._VECTptr->front(), ctx);
+    }
+    return false;
+}
+
+static std::string gen_to_ast(const giac::gen &g, giac::context *ctx, int depth = 0);
+
+static std::string wrap_parens_if_needed(const giac::gen &g, bool wrap, giac::context *ctx, int depth) {
+    std::string inner = gen_to_ast(g, ctx, depth + 1);
+    return wrap ? ast_del("(", inner, ")") : inner;
+}
+
+static std::string prod_factors_to_ast(const std::vector<giac::gen> &factors, giac::context *ctx, int depth) {
+    if (factors.empty()) return ast_txt("1");
+    std::vector<std::string> items;
+    for (size_t i = 0; i < factors.size(); ++i) {
+        const giac::gen &f = factors[i];
+        if (i > 0) {
+            const giac::gen &prev = factors[i - 1];
+            bool prevIsNum = (prev.type == giac::_INT_ || prev.type == giac::_ZINT ||
+                              prev.type == giac::_DOUBLE_ || prev.type == giac::_REAL ||
+                              prev.type == giac::_FLOAT_);
+            bool currStartsNum = factor_starts_with_number(f, ctx);
+            bool prevNeedsExplicitMul = (prev.type == giac::_IDNT || prev.type == giac::_CPLX ||
+                                         prev.type == giac::_FUNC || prev.is_symb_of_sommet(giac::at_neg));
+            if ((prevIsNum && currStartsNum) || currStartsNum || prevNeedsExplicitMul ||
+                f.is_symb_of_sommet(giac::at_neg)) {
+                items.push_back(ast_txt("×"));
+            }
+        }
+        bool wrap = is_compound_add_or_rel(f) || f.is_symb_of_sommet(giac::at_neg) ||
+                    (f.type == giac::_CPLX) || is_negative_numeric_gen(f, ctx);
+        items.push_back(wrap_parens_if_needed(f, wrap, ctx, depth));
+    }
+    return ast_row(items);
+}
+
+static std::string imag_coeff_to_ast(const giac::gen &im_abs, giac::context *ctx, int depth) {
+    if (giac::is_one(im_abs)) return ast_txt("i");
+    bool wrap = is_compound_add_or_rel(im_abs) || im_abs.type == giac::_CPLX;
+    return ast_row({wrap_parens_if_needed(im_abs, wrap, ctx, depth), ast_txt("i")});
+}
+
+static std::string comma_join_vect(const giac::vecteur &v, giac::context *ctx, int depth) {
+    if (v.empty()) return ast_txt("");
+    std::vector<std::string> items;
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (i > 0) items.push_back(ast_txt(", "));
+        items.push_back(gen_to_ast(v[i], ctx, depth + 1));
+    }
+    return ast_row(items);
+}
+
+static std::string symbolic_to_ast(const giac::symbolic &mys, giac::context *ctx, int depth) {
+    const giac::unary_function_ptr &u = mys.sommet;
+    const giac::gen &feu = mys.feuille;
+    std::string fname = u.ptr() ? std::string(u.ptr()->s) : std::string("");
+
+    if (u == giac::at_neg) {
+        bool wrap = is_compound_add_or_rel(feu) || feu.type == giac::_CPLX;
+        return ast_row({ast_txt("−"), wrap_parens_if_needed(feu, wrap, ctx, depth)});
+    }
+
+    if (u == giac::at_inv) {
+        return ast_frac(ast_txt("1"), gen_to_ast(feu, ctx, depth + 1));
+    }
+
+    if (u == giac::at_division && feu.type == giac::_VECT && feu._VECTptr->size() == 2) {
+        const auto &v = *feu._VECTptr;
+        return ast_frac(gen_to_ast(v[0], ctx, depth + 1), gen_to_ast(v[1], ctx, depth + 1));
+    }
+
+    if (u == giac::at_sqrt) {
+        return ast_root(gen_to_ast(feu, ctx, depth + 1));
+    }
+
+    if (u == giac::at_exp) {
+        return ast_scr(ast_txt("e"), gen_to_ast(feu, ctx, depth + 1), "");
+    }
+
+    if (u == giac::at_abs) {
+        return ast_del("∣", gen_to_ast(feu, ctx, depth + 1), "∣");
+    }
+
+    if (u == giac::at_floor) {
+        return ast_del("⌊", gen_to_ast(feu, ctx, depth + 1), "⌋");
+    }
+
+    if (u == giac::at_ceil || fname == "ceiling") {
+        return ast_del("⌈", gen_to_ast(feu, ctx, depth + 1), "⌉");
+    }
+
+    if (u == giac::at_conj) {
+        return "{\"t\":\"over\",\"c\":" + gen_to_ast(feu, ctx, depth + 1) + "}";
+    }
+
+    if (u == giac::at_factorial) {
+        bool wrap = feu.type == giac::_SYMB || is_negative_numeric_gen(feu, ctx) ||
+                    feu.type == giac::_FRAC || feu.type == giac::_CPLX;
+        return ast_row({wrap_parens_if_needed(feu, wrap, ctx, depth), ast_txt("!")});
+    }
+
+    if ((u == giac::at_comb || fname == "binomial") && feu.type == giac::_VECT && feu._VECTptr->size() == 2) {
+        const auto &v = *feu._VECTptr;
+        return "{\"t\":\"binom\",\"top\":" + gen_to_ast(v[0], ctx, depth + 1) +
+               ",\"bot\":" + gen_to_ast(v[1], ctx, depth + 1) + "}";
+    }
+
+    if (u == giac::at_surd && feu.type == giac::_VECT && feu._VECTptr->size() == 2) {
+        const auto &v = *feu._VECTptr;
+        return ast_root(gen_to_ast(v[0], ctx, depth + 1), gen_to_ast(v[1], ctx, depth + 1));
+    }
+
+    if ((u == giac::at_NTHROOT || fname == "NTHROOT") && feu.type == giac::_VECT && feu._VECTptr->size() == 2) {
+        const auto &v = *feu._VECTptr;
+        return ast_root(gen_to_ast(v[1], ctx, depth + 1), gen_to_ast(v[0], ctx, depth + 1));
+    }
+
+    if (fname == "logb" && feu.type == giac::_VECT && feu._VECTptr->size() == 2) {
+        const auto &v = *feu._VECTptr;
+        return ast_row({
+            ast_scr(ast_txt("log"), "", gen_to_ast(v[1], ctx, depth + 1)),
+            ast_del("(", gen_to_ast(v[0], ctx, depth + 1), ")")
+        });
+    }
+
+    if (u == giac::at_plus) {
+        giac::vecteur terms;
+        if (feu.type == giac::_VECT) terms = *feu._VECTptr;
+        else terms.push_back(feu);
+        std::vector<std::string> items;
+        for (size_t i = 0; i < terms.size(); ++i) {
+            const giac::gen &term = terms[i];
+            bool isNeg = false;
+            giac::gen mag = term;
+            if (term.is_symb_of_sommet(giac::at_neg)) {
+                isNeg = true;
+                mag = term._SYMBptr->feuille;
+            } else if (is_negative_numeric_gen(term, ctx)) {
+                isNeg = true;
+                mag = -term;
+            } else if (term.is_symb_of_sommet(giac::at_prod) && term._SYMBptr->feuille.type == giac::_VECT &&
+                       !term._SYMBptr->feuille._VECTptr->empty()) {
+                const giac::vecteur &pv = *term._SYMBptr->feuille._VECTptr;
+                const giac::gen &f0 = pv.front();
+                if (is_negative_numeric_gen(f0, ctx) || f0.is_symb_of_sommet(giac::at_neg)) {
+                    isNeg = true;
+                    giac::vecteur posV = pv;
+                    posV[0] = f0.is_symb_of_sommet(giac::at_neg) ? f0._SYMBptr->feuille : -f0;
+                    mag = giac::symbolic(giac::at_prod, giac::gen(posV, term._SYMBptr->feuille.subtype));
+                }
+            }
+            if (i == 0) {
+                if (isNeg) items.push_back(ast_txt("−"));
+            } else {
+                items.push_back(ast_txt(isNeg ? "−" : "+"));
+            }
+            bool wrap = isNeg && (is_compound_add_or_rel(mag) || mag.type == giac::_CPLX);
+            items.push_back(wrap_parens_if_needed(mag, wrap, ctx, depth));
+        }
+        return ast_row(items);
+    }
+
+    if (u == giac::at_prod) {
+        giac::vecteur raw;
+        if (feu.type == giac::_VECT) raw = *feu._VECTptr;
+        else raw.push_back(feu);
+
+        bool negSign = false;
+        std::vector<giac::gen> num;
+        std::vector<giac::gen> den;
+        for (const giac::gen &e : raw) {
+            if (e.is_symb_of_sommet(giac::at_inv)) {
+                den.push_back(e._SYMBptr->feuille);
+            } else if (e.is_symb_of_sommet(giac::at_neg)) {
+                negSign = !negSign;
+                const giac::gen &inner = e._SYMBptr->feuille;
+                if (!giac::is_one(inner)) num.push_back(inner);
+            } else if (e.type == giac::_FRAC && e._FRACptr) {
+                giac::gen fn = e._FRACptr->num;
+                const giac::gen &fd = e._FRACptr->den;
+                if (is_negative_numeric_gen(fn, ctx)) {
+                    negSign = !negSign;
+                    fn = -fn;
+                }
+                if (!giac::is_one(fn)) num.push_back(fn);
+                if (!giac::is_one(fd)) den.push_back(fd);
+            } else if (is_negative_numeric_gen(e, ctx)) {
+                negSign = !negSign;
+                giac::gen absE = -e;
+                if (!giac::is_one(absE)) num.push_back(absE);
+            } else if (!giac::is_one(e)) {
+                num.push_back(e);
+            }
+        }
+        std::string core = den.empty()
+            ? prod_factors_to_ast(num, ctx, depth)
+            : ast_frac(prod_factors_to_ast(num, ctx, depth), prod_factors_to_ast(den, ctx, depth));
+        return negSign ? ast_row({ast_txt("−"), core}) : core;
+    }
+
+    if (u == giac::at_pow && feu.type == giac::_VECT && feu._VECTptr->size() == 2) {
+        const giac::gen &base = (*feu._VECTptr)[0];
+        const giac::gen &exp = (*feu._VECTptr)[1];
+        if (exp == giac::plus_one_half) {
+            return ast_root(gen_to_ast(base, ctx, depth + 1));
+        }
+        if (exp == giac::minus_one_half || exp == giac::fraction(giac::minus_one, giac::plus_two)) {
+            return ast_frac(ast_txt("1"), ast_root(gen_to_ast(base, ctx, depth + 1)));
+        }
+        if (exp.type == giac::_FRAC && exp._FRACptr) {
+            const giac::gen &en = exp._FRACptr->num;
+            const giac::gen &ed = exp._FRACptr->den;
+            if (giac::is_one(en) && giac::is_strictly_positive(ed, ctx)) {
+                return ast_root(gen_to_ast(base, ctx, depth + 1), gen_to_ast(ed, ctx, depth + 1));
+            }
+            if (giac::is_one(-en) && giac::is_strictly_positive(ed, ctx)) {
+                return ast_frac(ast_txt("1"), ast_root(gen_to_ast(base, ctx, depth + 1), gen_to_ast(ed, ctx, depth + 1)));
+            }
+        }
+        std::string baseAst = wrap_parens_if_needed(base, needs_pow_parens(base, ctx), ctx, depth);
+        return ast_scr(baseAst, gen_to_ast(exp, ctx, depth + 1), "");
+    }
+
+    if (u == giac::at_integrate && (feu.type != giac::_VECT || feu.subtype == giac::_SEQ__VECT)) {
+        bool handled = true;
+        std::ostringstream out;
+        out << "{\"t\":\"int\"";
+        if (feu.type == giac::_VECT) {
+            const auto &v = *feu._VECTptr;
+            if (v.size() == 3 || v.size() > 4) {
+                handled = false;
+            } else if (v.size() == 2 && giac::is_equal(v[1]) &&
+                       v[1]._SYMBptr->feuille.type == giac::_VECT &&
+                       v[1]._SYMBptr->feuille._VECTptr->size() >= 2 &&
+                       (*v[1]._SYMBptr->feuille._VECTptr)[1].is_symb_of_sommet(giac::at_interval) &&
+                       (*v[1]._SYMBptr->feuille._VECTptr)[1]._SYMBptr->feuille.type == giac::_VECT &&
+                       (*v[1]._SYMBptr->feuille._VECTptr)[1]._SYMBptr->feuille._VECTptr->size() == 2) {
+                const auto &eqv = *v[1]._SYMBptr->feuille._VECTptr;
+                const auto &iv = *eqv[1]._SYMBptr->feuille._VECTptr;
+                out << ",\"body\":" << gen_to_ast(v[0], ctx, depth + 1);
+                out << ",\"var\":" << gen_to_ast(eqv[0], ctx, depth + 1);
+                out << ",\"lo\":" << gen_to_ast(iv[0], ctx, depth + 1);
+                out << ",\"hi\":" << gen_to_ast(iv[1], ctx, depth + 1);
+            } else {
+                if (v.size() >= 1) out << ",\"body\":" << gen_to_ast(v[0], ctx, depth + 1);
+                if (v.size() >= 2) out << ",\"var\":" << gen_to_ast(v[1], ctx, depth + 1);
+                if (v.size() == 4) {
+                    out << ",\"lo\":" << gen_to_ast(v[2], ctx, depth + 1);
+                    out << ",\"hi\":" << gen_to_ast(v[3], ctx, depth + 1);
+                }
+            }
+        } else {
+            out << ",\"body\":" << gen_to_ast(feu, ctx, depth + 1);
+        }
+        out << "}";
+        if (handled) return out.str();
+    }
+
+    if ((u == giac::at_sum || u == giac::at_product) &&
+        feu.type == giac::_VECT && feu.subtype == giac::_SEQ__VECT) {
+        const auto &v = *feu._VECTptr;
+        bool isProd = (u == giac::at_product);
+        if (v.size() == 4) {
+            std::ostringstream out;
+            out << "{\"t\":\"sum\",\"prod\":" << (isProd ? "true" : "false")
+                << ",\"body\":" << gen_to_ast(v[0], ctx, depth + 1)
+                << ",\"idx\":" << gen_to_ast(v[1], ctx, depth + 1)
+                << ",\"lo\":" << gen_to_ast(v[2], ctx, depth + 1)
+                << ",\"hi\":" << gen_to_ast(v[3], ctx, depth + 1) << "}";
+            return out.str();
+        }
+        if (v.size() == 2 && giac::is_equal(v[1]) &&
+            v[1]._SYMBptr->feuille.type == giac::_VECT &&
+            v[1]._SYMBptr->feuille._VECTptr->size() >= 2 &&
+            (*v[1]._SYMBptr->feuille._VECTptr)[1].is_symb_of_sommet(giac::at_interval) &&
+            (*v[1]._SYMBptr->feuille._VECTptr)[1]._SYMBptr->feuille.type == giac::_VECT &&
+            (*v[1]._SYMBptr->feuille._VECTptr)[1]._SYMBptr->feuille._VECTptr->size() == 2) {
+            const auto &eqv = *v[1]._SYMBptr->feuille._VECTptr;
+            const auto &iv = *eqv[1]._SYMBptr->feuille._VECTptr;
+            std::ostringstream out;
+            out << "{\"t\":\"sum\",\"prod\":" << (isProd ? "true" : "false")
+                << ",\"body\":" << gen_to_ast(v[0], ctx, depth + 1)
+                << ",\"idx\":" << gen_to_ast(eqv[0], ctx, depth + 1)
+                << ",\"lo\":" << gen_to_ast(iv[0], ctx, depth + 1)
+                << ",\"hi\":" << gen_to_ast(iv[1], ctx, depth + 1) << "}";
+            return out.str();
+        }
+    }
+
+    if (u == giac::at_derive && (feu.type != giac::_VECT || feu.subtype == giac::_SEQ__VECT)) {
+        std::ostringstream out;
+        out << "{\"t\":\"der\"";
+        if (feu.type == giac::_VECT) {
+            const auto &v = *feu._VECTptr;
+            out << ",\"body\":" << (v.empty() ? ast_txt("") : gen_to_ast(v[0], ctx, depth + 1));
+            if (v.size() >= 2) out << ",\"var\":" << gen_to_ast(v[1], ctx, depth + 1);
+            if (v.size() >= 3) out << ",\"ord\":" << gen_to_ast(v[2], ctx, depth + 1);
+        } else {
+            out << ",\"body\":" << gen_to_ast(feu, ctx, depth + 1);
+        }
+        out << "}";
+        return out.str();
+    }
+
+    if (u == giac::at_limit && (feu.type != giac::_VECT || feu.subtype == giac::_SEQ__VECT)) {
+        std::ostringstream out;
+        out << "{\"t\":\"lim\"";
+        if (feu.type == giac::_VECT && !feu._VECTptr->empty()) {
+            const auto &v = *feu._VECTptr;
+            out << ",\"body\":" << gen_to_ast(v[0], ctx, depth + 1);
+            if (v.size() >= 2 && giac::is_equal(v[1]) && v[1]._SYMBptr->feuille.type == giac::_VECT &&
+                v[1]._SYMBptr->feuille._VECTptr->size() >= 2) {
+                const auto &eqv = *v[1]._SYMBptr->feuille._VECTptr;
+                out << ",\"var\":" << gen_to_ast(eqv[0], ctx, depth + 1);
+                out << ",\"pt\":" << gen_to_ast(eqv[1], ctx, depth + 1);
+                if (v.size() >= 3) out << ",\"dir\":" << gen_to_ast(v[2], ctx, depth + 1);
+            } else {
+                if (v.size() >= 2) out << ",\"var\":" << gen_to_ast(v[1], ctx, depth + 1);
+                if (v.size() >= 3) out << ",\"pt\":" << gen_to_ast(v[2], ctx, depth + 1);
+                if (v.size() >= 4) out << ",\"dir\":" << gen_to_ast(v[3], ctx, depth + 1);
+            }
+        } else {
+            out << ",\"body\":" << gen_to_ast(feu, ctx, depth + 1);
+        }
+        out << "}";
+        return out.str();
+    }
+
+    if (u == giac::at_piecewise && feu.type == giac::_VECT) {
+        const auto &v = *feu._VECTptr;
+        std::ostringstream out;
+        out << "{\"t\":\"pw\",\"cases\":[";
+        bool first = true;
+        int n = static_cast<int>(v.size());
+        for (int i = 0; i + 1 < n; i += 2) {
+            if (!first) out << ",";
+            out << "{\"cond\":" << gen_to_ast(v[i], ctx, depth + 1)
+                << ",\"val\":" << gen_to_ast(v[i + 1], ctx, depth + 1) << "}";
+            first = false;
+        }
+        if (n % 2 == 1) {
+            if (!first) out << ",";
+            out << "{\"val\":" << gen_to_ast(v[n - 1], ctx, depth + 1) << "}";
+        }
+        out << "]}";
+        return out.str();
+    }
+
+    auto emit_infix = [&](const std::string &op) -> std::string {
+        if (feu.type == giac::_VECT && feu._VECTptr->size() >= 2) {
+            const auto &v = *feu._VECTptr;
+            std::vector<std::string> items;
+            for (size_t i = 0; i < v.size(); ++i) {
+                if (i > 0) items.push_back(ast_txt(op));
+                items.push_back(gen_to_ast(v[i], ctx, depth + 1));
+            }
+            return ast_row(items);
+        }
+        return ast_row({ast_txt(fname), ast_del("(", gen_to_ast(feu, ctx, depth + 1), ")")});
+    };
+
+    if (u == giac::at_binary_minus && feu.type == giac::_VECT && feu._VECTptr->size() == 2) {
+        const auto &v = *feu._VECTptr;
+        bool wrapRhs = is_compound_add_or_rel(v[1]) || v[1].is_symb_of_sommet(giac::at_neg) ||
+                       is_negative_numeric_gen(v[1], ctx);
+        return ast_row({gen_to_ast(v[0], ctx, depth + 1), ast_txt("−"), wrap_parens_if_needed(v[1], wrapRhs, ctx, depth)});
+    }
+    if (u == giac::at_equal || u == giac::at_equal2) return emit_infix("=");
+    if (u == giac::at_different) return emit_infix("≠");
+    if (u == giac::at_inferieur_egal) return emit_infix("≤");
+    if (u == giac::at_superieur_egal) return emit_infix("≥");
+    if (u == giac::at_inferieur_strict) return emit_infix("<");
+    if (u == giac::at_superieur_strict) return emit_infix(">");
+    if (u == giac::at_and) return emit_infix(" and ");
+    if (u == giac::at_ou) return emit_infix(" or ");
+    if (u == giac::at_xor) return emit_infix(" xor ");
+    if (u == giac::at_pourcent) return emit_infix("%");
+    if (u == giac::at_dollar) return emit_infix("$");
+    if (u == giac::at_compose) return emit_infix("@");
+    if (u == giac::at_composepow) return emit_infix("@@");
+    if (u == giac::at_pointprod) return emit_infix(".*");
+    if (u == giac::at_pointdivision) return emit_infix("./");
+    if (u == giac::at_pointpow) return emit_infix(".^");
+    if (u == giac::at_pointplus) return emit_infix(".+");
+    if (u == giac::at_pointminus) return emit_infix(".-");
+    if (u == giac::at_sto && feu.type == giac::_VECT && feu._VECTptr->size() == 2) {
+        const auto &v = *feu._VECTptr;
+        return ast_row({gen_to_ast(v[1], ctx, depth + 1), ast_txt("≔"), gen_to_ast(v[0], ctx, depth + 1)});
+    }
+    if (u == giac::at_interval && feu.type == giac::_VECT && feu._VECTptr->size() == 2) {
+        const auto &v = *feu._VECTptr;
+        return ast_row({gen_to_ast(v[0], ctx, depth + 1), ast_txt("…"), gen_to_ast(v[1], ctx, depth + 1)});
+    }
+    if (u == giac::at_bloc && feu.type == giac::_VECT) {
+        const auto &v = *feu._VECTptr;
+        std::vector<std::string> items;
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (i > 0) items.push_back(ast_txt("; "));
+            items.push_back(gen_to_ast(v[i], ctx, depth + 1));
+        }
+        return ast_row(items);
+    }
+    if (u == giac::at_of && feu.type == giac::_VECT && feu._VECTptr->size() == 2) {
+        const auto &v = *feu._VECTptr;
+        bool wrapFn = is_compound_add_or_rel(v[0]) || v[0].is_symb_of_sommet(giac::at_neg) ||
+                      v[0].is_symb_of_sommet(giac::at_compose) || v[0].is_symb_of_sommet(giac::at_composepow);
+        std::string fnAst = wrap_parens_if_needed(v[0], wrapFn, ctx, depth);
+        std::string argsAst = (v[1].type == giac::_VECT && v[1].subtype == giac::_SEQ__VECT)
+            ? comma_join_vect(*v[1]._VECTptr, ctx, depth)
+            : gen_to_ast(v[1], ctx, depth + 1);
+        return ast_row({fnAst, ast_del("(", argsAst, ")")});
+    }
+    if (u == giac::at_at && feu.type == giac::_VECT && feu._VECTptr->size() == 2) {
+        const auto &v = *feu._VECTptr;
+        bool wrapTarget = is_compound_add_or_rel(v[0]) || v[0].is_symb_of_sommet(giac::at_neg);
+        std::string targetAst = wrap_parens_if_needed(v[0], wrapTarget, ctx, depth);
+        std::string idxAst = (v[1].type == giac::_VECT && v[1].subtype == giac::_SEQ__VECT)
+            ? comma_join_vect(*v[1]._VECTptr, ctx, depth)
+            : gen_to_ast(v[1], ctx, depth + 1);
+        return ast_row({targetAst, ast_del("[", idxAst, "]")});
+    }
+    if (u == giac::at_program && feu.type == giac::_VECT && feu._VECTptr->size() >= 3) {
+        const auto &v = *feu._VECTptr;
+        std::string paramsAst = gen_to_ast(v[0], ctx, depth + 1);
+        if (v[0].type == giac::_VECT && v[0]._VECTptr && v[0]._VECTptr->size() != 1) {
+            paramsAst = ast_del("(", paramsAst, ")");
+        }
+        bool wrapBody = v[2].is_symb_of_sommet(giac::at_program) ||
+                        v[2].is_symb_of_sommet(giac::at_sto) ||
+                        (v[2].type == giac::_VECT && v[2].subtype == giac::_SEQ__VECT);
+        return ast_row({paramsAst, ast_txt("→"), wrap_parens_if_needed(v[2], wrapBody, ctx, depth)});
+    }
+    if (u == giac::at_unit && feu.type == giac::_VECT && feu._VECTptr->size() == 2) {
+        const auto &v = *feu._VECTptr;
+        return ast_scr(gen_to_ast(v[0], ctx, depth + 1), "", gen_to_ast(v[1], ctx, depth + 1));
+    }
+
+    // Generic function call: only unwrap _SEQ__VECT as comma-separated arguments;
+    // lists, sets, and matrices are single arguments and must preserve their delimiters.
+    std::string argsAst;
+    if (feu.type == giac::_VECT && feu.subtype == giac::_SEQ__VECT) {
+        argsAst = comma_join_vect(*feu._VECTptr, ctx, depth);
+    } else {
+        argsAst = gen_to_ast(feu, ctx, depth + 1);
+    }
+    return ast_row({ast_txt(pretty_identifier(fname)), ast_del("(", argsAst, ")")});
+}
+
+static std::string gen_to_ast(const giac::gen &g, giac::context *ctx, int depth) {
+    if (depth > 80) return ast_txt(g.print(ctx));
+
+    switch (g.type) {
+        case giac::_INT_: {
+            if (g.subtype == giac::_INT_BOOLEAN) {
+                return ast_txt(g.val ? "true" : "false");
+            }
+            if (g.val < 0) {
+                long long mag = -static_cast<long long>(g.val);
+                return ast_row({ast_txt("−"), ast_txt(std::to_string(mag))});
+            }
+            return ast_txt(std::to_string(g.val));
+        }
+        case giac::_ZINT:
+        case giac::_REAL:
+        case giac::_FLOAT_: {
+            std::string s = g.print(ctx);
+            if (!s.empty() && s[0] == '-') {
+                return ast_row({ast_txt("−"), ast_txt(s.substr(1))});
+            }
+            return ast_txt(s);
+        }
+        case giac::_DOUBLE_: {
+            double v = g._DOUBLE_val;
+            if (!std::isfinite(v)) return ast_txt(g.print(ctx));
+            std::string s = format_double(v);
+            if (!s.empty() && s[0] == '-') {
+                return ast_row({ast_txt("−"), ast_txt(s.substr(1))});
+            }
+            return ast_txt(s);
+        }
+        case giac::_FRAC: {
+            if (!g._FRACptr) return ast_txt(g.print(ctx));
+            giac::gen num = g._FRACptr->num;
+            const giac::gen &den = g._FRACptr->den;
+            if (is_negative_numeric_gen(num, ctx)) {
+                return ast_row({
+                    ast_txt("−"),
+                    ast_frac(gen_to_ast(-num, ctx, depth + 1), gen_to_ast(den, ctx, depth + 1))
+                });
+            }
+            return ast_frac(gen_to_ast(num, ctx, depth + 1), gen_to_ast(den, ctx, depth + 1));
+        }
+        case giac::_CPLX: {
+            if (!g._CPLXptr) return ast_txt(g.print(ctx));
+            const giac::gen &re = *g._CPLXptr;
+            const giac::gen &im = *(g._CPLXptr + 1);
+            if (giac::is_zero(im)) return gen_to_ast(re, ctx, depth + 1);
+            bool imNeg = is_negative_numeric_gen(im, ctx) || im.is_symb_of_sommet(giac::at_neg);
+            giac::gen imMag = imNeg ? -im : im;
+            if (giac::is_zero(re)) {
+                std::string imAst = imag_coeff_to_ast(imMag, ctx, depth);
+                return imNeg ? ast_row({ast_txt("−"), imAst}) : imAst;
+            }
+            return ast_row({
+                gen_to_ast(re, ctx, depth + 1),
+                ast_txt(imNeg ? "−" : "+"),
+                imag_coeff_to_ast(imMag, ctx, depth)
+            });
+        }
+        case giac::_IDNT: {
+            std::string name = g.print(ctx);
+            size_t us = name.find('_');
+            if (us != std::string::npos && us > 0 && us + 1 < name.size()) {
+                return ast_scr(
+                    ast_txt(pretty_identifier(name.substr(0, us))),
+                    "",
+                    ast_txt(pretty_identifier(name.substr(us + 1)))
+                );
+            }
+            return ast_txt(pretty_identifier(name));
+        }
+        case giac::_STRNG: {
+            return ast_txt("\"" + (g._STRNGptr ? *g._STRNGptr : std::string("")) + "\"");
+        }
+        case giac::_FUNC: {
+            return ast_txt(pretty_identifier(g.print(ctx)));
+        }
+        case giac::_VECT: {
+            if (!g._VECTptr) return ast_txt("[]");
+            const giac::vecteur &v = *g._VECTptr;
+            if (giac::ckmatrix(v) && !v.empty() && v[0].type == giac::_VECT && !v[0]._VECTptr->empty()) {
+                std::ostringstream out;
+                out << "{\"t\":\"mat\",\"rows\":[";
+                for (size_t r = 0; r < v.size(); ++r) {
+                    if (r) out << ",";
+                    out << "[";
+                    const giac::vecteur &row = *v[r]._VECTptr;
+                    for (size_t c = 0; c < row.size(); ++c) {
+                        if (c) out << ",";
+                        out << gen_to_ast(row[c], ctx, depth + 1);
+                    }
+                    out << "]";
+                }
+                out << "]}";
+                return out.str();
+            }
+            std::string joined = comma_join_vect(v, ctx, depth);
+            if (g.subtype == giac::_SET__VECT) return ast_del("{", joined, "}");
+            if (g.subtype == giac::_SEQ__VECT) return joined;
+            return ast_del("[", joined, "]");
+        }
+        case giac::_SYMB: {
+            if (!g._SYMBptr) return ast_txt(g.print(ctx));
+            return symbolic_to_ast(*g._SYMBptr, ctx, depth);
+        }
+        case giac::_SPOL1: {
+            if (!g._SPOL1ptr) return ast_txt(g.print(ctx));
+            return gen_to_ast(giac::spol12gen(*g._SPOL1ptr, ctx), ctx, depth + 1);
+        }
+        case giac::_MOD: {
+            if (!g._MODptr) return ast_txt(g.print(ctx));
+            return ast_row({
+                gen_to_ast(*g._MODptr, ctx, depth + 1),
+                ast_txt(" mod "),
+                gen_to_ast(*(g._MODptr + 1), ctx, depth + 1)
+            });
+        }
+        default:
+            return ast_txt(g.print(ctx));
+    }
+}
+
+// ============================================================================
+// Giac graphic extraction (2D curves, geometry, 3D surfaces, 3D curves/points)
+// ============================================================================
+
 static giac::gen plot_pt_to_numeric(const giac::gen &pt, giac::context *contextptr) {
     giac::gen npt = giac::evalf_double(pt, 1, contextptr);
     if (npt.type == giac::_CPLX || npt.type == giac::_DOUBLE_ || npt.type == giac::_ZINT || npt.type == giac::_INT_) {
@@ -99,189 +816,409 @@ static giac::gen plot_pt_to_numeric(const giac::gen &pt, giac::context *contextp
     return giac::evalf(pt, 1, contextptr);
 }
 
-static bool plot_write_pt(std::ostringstream &out, const giac::gen &pt, bool &first,
-                          giac::context *contextptr) {
+static bool extract_point_coords(const giac::gen &rawPt, double &x, double &y, double &z, int &dim,
+                                 giac::context *contextptr) {
+    giac::gen pt = rawPt;
+    while (pt.is_symb_of_sommet(giac::at_pnt)) {
+        pt = giac::remove_at_pnt(pt);
+    }
+    if (pt.type == giac::_VECT && pt._VECTptr && pt._VECTptr->size() >= 2) {
+        const auto &v = *pt._VECTptr;
+        giac::gen gx = giac::evalf_double(v[0], 1, contextptr);
+        giac::gen gy = giac::evalf_double(v[1], 1, contextptr);
+        if (gx.type == giac::_DOUBLE_ && gy.type == giac::_DOUBLE_) {
+            x = gx._DOUBLE_val;
+            y = gy._DOUBLE_val;
+            if (!std::isfinite(x) || !std::isfinite(y)) return false;
+            if (v.size() >= 3) {
+                giac::gen gz = giac::evalf_double(v[2], 1, contextptr);
+                if (gz.type == giac::_DOUBLE_ && std::isfinite(gz._DOUBLE_val)) {
+                    z = gz._DOUBLE_val;
+                    dim = 3;
+                    return true;
+                }
+                return false;
+            }
+            z = 0.0;
+            dim = 2;
+            return true;
+        }
+        return false;
+    }
+
     giac::gen npt = plot_pt_to_numeric(pt, contextptr);
-    double x=0,y=0; bool ok=false;
     if (npt.type == giac::_CPLX) {
-        giac::gen r=giac::evalf_double(giac::re(npt,contextptr), 1, contextptr);
-        giac::gen im=giac::evalf_double(giac::im(npt,contextptr), 1, contextptr);
-        if (r.type==giac::_DOUBLE_ && im.type==giac::_DOUBLE_) {
-            x=r._DOUBLE_val; y=im._DOUBLE_val; ok=std::isfinite(x)&&std::isfinite(y);
+        giac::gen r = giac::evalf_double(giac::re(npt, contextptr), 1, contextptr);
+        giac::gen im = giac::evalf_double(giac::im(npt, contextptr), 1, contextptr);
+        if (r.type == giac::_DOUBLE_ && im.type == giac::_DOUBLE_) {
+            x = r._DOUBLE_val;
+            y = im._DOUBLE_val;
+            z = 0.0;
+            dim = 2;
+            return std::isfinite(x) && std::isfinite(y);
         }
     } else if (npt.type == giac::_DOUBLE_ || npt.type == giac::_ZINT || npt.type == giac::_INT_) {
-        // Pure real: giac encodes the x-index in the real part, imag (y) is 0
-        y = 0.0;
         x = (npt.type == giac::_DOUBLE_) ? npt._DOUBLE_val : (double)npt.val;
-        ok = std::isfinite(x);
+        y = 0.0;
+        z = 0.0;
+        dim = 2;
+        return std::isfinite(x);
     }
-    if (ok) {
-        if (!first) out << ",";
-        out << "[" << x << "," << y << "]"; first=false;
+    return false;
+}
+
+static bool plot_write_pt(std::ostringstream &out, const giac::gen &pt, bool &first,
+                          giac::context *contextptr) {
+    double x = 0, y = 0, z = 0;
+    int dim = 0;
+    if (!extract_point_coords(pt, x, y, z, dim, contextptr)) return false;
+    if (!first) out << ",";
+    if (dim == 3) out << "[" << x << "," << y << "," << z << "]";
+    else out << "[" << x << "," << y << "]";
+    first = false;
+    return true;
+}
+
+static void extract_pnt_style_and_label(const giac::gen &item, std::string &label, bool &filled) {
+    label.clear();
+    filled = false;
+    if (!item.is_symb_of_sommet(giac::at_pnt)) return;
+    const giac::gen &feu = item._SYMBptr->feuille;
+    if (feu.type != giac::_VECT || !feu._VECTptr) return;
+    const giac::vecteur &v = *feu._VECTptr;
+    std::string legend;
+    giac::vecteur style = giac::get_style(v, legend);
+    if (!legend.empty()) label = legend;
+    if (!style.empty()) {
+        int attr = 0;
+        if (style.front().type == giac::_INT_) attr = style.front().val;
+        else if (style.front().type == giac::_ZINT) attr = (int)mpz_get_si(*style.front()._ZINTptr);
+        filled = (attr & 0x40000000) != 0;
     }
-    return ok;
+    if (label.empty() && v.size() >= 3 && v[2].type == giac::_STRNG && v[2]._STRNGptr) {
+        label = *v[2]._STRNGptr;
+    }
+}
+
+static void extract_plot_items(const giac::gen &node, std::ostringstream &out, bool &first_item,
+                               giac::context *contextptr, int depth = 0) {
+    if (depth > 24) return;
+    if (node.type == giac::_VECT && !node.is_symb_of_sommet(giac::at_pnt)) {
+        for (const auto &elem : *node._VECTptr) {
+            extract_plot_items(elem, out, first_item, contextptr, depth + 1);
+        }
+        return;
+    }
+
+    std::string label;
+    bool filled = false;
+    extract_pnt_style_and_label(node, label, filled);
+
+    giac::gen inner = node;
+    while (inner.is_symb_of_sommet(giac::at_pnt)) {
+        inner = giac::remove_at_pnt(inner);
+    }
+
+    // ---- symb_curve: 2D or 3D curve ----
+    if (inner.is_symb_of_sommet(giac::at_curve)) {
+        giac::gen &f = inner._SYMBptr->feuille;
+        if (f.type != giac::_VECT || f._VECTptr->size() < 2) return;
+        giac::gen &meta = (*f._VECTptr)[0];
+        giac::gen &chemin = (*f._VECTptr)[1];
+        if (chemin.type != giac::_VECT || chemin._VECTptr->empty()) return;
+
+        std::string var = "x";
+        std::string exprStr;
+        double xmin = 0, xmax = 0;
+        if (meta.type == giac::_VECT && meta.subtype == 8 && meta._VECTptr->size() >= 5) {
+            auto &mv = *meta._VECTptr;
+            if (mv[1].type == giac::_IDNT) var = mv[1].print(contextptr);
+            if (mv[0].type != giac::_VECT && !mv[0].is_symb_of_sommet(giac::at_curve)) {
+                giac::gen cand = giac::simplifier(-giac::cst_i * (mv[0] - mv[1]), contextptr);
+                if (!giac::has_i(cand) && !giac::is_undef(cand)) {
+                    exprStr = cand.print(contextptr);
+                }
+            }
+            giac::gen xmin_gen = giac::evalf_double(mv[2], 1, contextptr);
+            giac::gen xmax_gen = giac::evalf_double(mv[3], 1, contextptr);
+            if (xmin_gen.type == giac::_DOUBLE_) xmin = xmin_gen._DOUBLE_val;
+            if (xmax_gen.type == giac::_DOUBLE_) xmax = xmax_gen._DOUBLE_val;
+        }
+
+        // Detect whether curve points are 3D
+        int sampleDim = 2;
+        for (const auto &pt : *chemin._VECTptr) {
+            double px, py, pz;
+            if (extract_point_coords(pt, px, py, pz, sampleDim, contextptr)) break;
+        }
+
+        if (!first_item) out << ",";
+        out << "{\"type\":\"" << (sampleDim == 3 ? "curve3d" : "curve")
+            << "\",\"var\":\"" << json_escape(var) << "\""
+            << ",\"expr\":\"" << json_escape(exprStr) << "\""
+            << ",\"label\":\"" << json_escape(label) << "\""
+            << ",\"xmin\":" << xmin << ",\"xmax\":" << xmax << ",\"pts\":[";
+        bool first_pt = true;
+        for (const auto &pt : *chemin._VECTptr) { plot_write_pt(out, pt, first_pt, contextptr); }
+        out << "]}";
+        first_item = false;
+        return;
+    }
+
+    // ---- at_cercle: 2D circle / arc ----
+    if (inner.is_symb_of_sommet(giac::at_cercle)) {
+        giac::gen f = inner._SYMBptr->feuille;
+        giac::gen diam = f;
+        double a1 = 0.0, a2 = 2.0 * M_PI;
+        if (f.type == giac::_VECT && !f._VECTptr->empty() && f._VECTptr->front().type == giac::_VECT) {
+            diam = (*f._VECTptr)[0];
+            if (f._VECTptr->size() >= 3) {
+                giac::gen g1 = giac::evalf_double((*f._VECTptr)[1], 1, contextptr);
+                giac::gen g2 = giac::evalf_double((*f._VECTptr)[2], 1, contextptr);
+                if (g1.type == giac::_DOUBLE_ && std::isfinite(g1._DOUBLE_val)) a1 = g1._DOUBLE_val;
+                if (g2.type == giac::_DOUBLE_ && std::isfinite(g2._DOUBLE_val)) a2 = g2._DOUBLE_val;
+            }
+        }
+        if (diam.type == giac::_VECT && diam._VECTptr->size() >= 2) {
+            double x0, y0, z0, x1, y1, z1;
+            int d0 = 0, d1 = 0;
+            if (extract_point_coords((*diam._VECTptr)[0], x0, y0, z0, d0, contextptr) &&
+                extract_point_coords((*diam._VECTptr)[1], x1, y1, z1, d1, contextptr) &&
+                d0 == 2 && d1 == 2) {
+                double cx = (x0 + x1) * 0.5;
+                double cy = (y0 + y1) * 0.5;
+                double r = std::hypot(x1 - x0, y1 - y0) * 0.5;
+                if (!first_item) out << ",";
+                out << "{\"type\":\"circle\",\"cx\":" << cx << ",\"cy\":" << cy
+                    << ",\"r\":" << r << ",\"a1\":" << a1 << ",\"a2\":" << a2
+                    << ",\"label\":\"" << json_escape(label) << "\"}";
+                first_item = false;
+                return;
+            }
+        }
+    }
+
+    // ---- at_segment / at_vector / at_droite / at_demi_droite ----
+    if (inner.is_symb_of_sommet(giac::at_segment) ||
+        inner.is_symb_of_sommet(giac::at_vector) ||
+        inner.is_symb_of_sommet(giac::at_droite) ||
+        inner.is_symb_of_sommet(giac::at_demi_droite)) {
+        const giac::gen &f = inner._SYMBptr->feuille;
+        if (f.type == giac::_VECT && f._VECTptr->size() >= 2) {
+            double x0, y0, z0, x1, y1, z1;
+            int d0 = 0, d1 = 0;
+            if (extract_point_coords((*f._VECTptr)[0], x0, y0, z0, d0, contextptr) &&
+                extract_point_coords((*f._VECTptr)[1], x1, y1, z1, d1, contextptr)) {
+                bool is3d = (d0 == 3 || d1 == 3);
+                std::string kind = "segment";
+                if (inner.is_symb_of_sommet(giac::at_vector)) kind = "vector";
+                else if (inner.is_symb_of_sommet(giac::at_droite)) kind = "line";
+                else if (inner.is_symb_of_sommet(giac::at_demi_droite)) kind = "ray";
+                if (is3d) kind += "3d";
+                if (!first_item) out << ",";
+                out << "{\"type\":\"" << kind << "\",\"label\":\"" << json_escape(label) << "\",\"pts\":[";
+                if (is3d) out << "[" << x0 << "," << y0 << "," << z0 << "],[" << x1 << "," << y1 << "," << z1 << "]";
+                else out << "[" << x0 << "," << y0 << "],[" << x1 << "," << y1 << "]";
+                out << "]}";
+                first_item = false;
+                return;
+            }
+        }
+    }
+
+    // ---- hypersurface / hyperplan: 3D surface ----
+    if (inner.is_symb_of_sommet(giac::at_hypersurface) || inner.is_symb_of_sommet(giac::at_hyperplan)) {
+        giac::gen &f = inner._SYMBptr->feuille;
+        const giac::gen *pnt_data = nullptr;
+        giac::gen stripped_pnt_data;
+
+        if (f.type == giac::_VECT && f._VECTptr->size() >= 3) {
+            giac::gen &d0 = (*f._VECTptr)[0];
+            if (d0.type == giac::_VECT && d0.subtype == 8) pnt_data = &d0;
+        }
+        if (!pnt_data && f.type == giac::_VECT && f.subtype == 5 && !f._VECTptr->empty()) {
+            giac::gen &elem = (*f._VECTptr)[0];
+            stripped_pnt_data = elem;
+            while (stripped_pnt_data.is_symb_of_sommet(giac::at_pnt))
+                stripped_pnt_data = giac::remove_at_pnt(stripped_pnt_data);
+            if (stripped_pnt_data.type == giac::_VECT && stripped_pnt_data.subtype == 8)
+                pnt_data = &stripped_pnt_data;
+        }
+        if (!pnt_data && f.type == giac::_VECT && f.subtype == 8) pnt_data = &f;
+
+        if (!pnt_data || pnt_data->_VECTptr->size() < 5) return;
+        auto &hv = *pnt_data->_VECTptr;
+        giac::gen &grid = hv[4];
+        if (grid.type != giac::_VECT || grid.subtype != 5 || grid._VECTptr->empty()) return;
+
+        double xmin = 0, ymin = 0, xmax = 0, ymax = 0;
+        std::string v1 = "x", v2 = "y";
+        std::string exprStr;
+        if (hv[0].type != giac::_VECT && !hv[0].is_symb_of_sommet(giac::at_hypersurface)) {
+            exprStr = hv[0].print(contextptr);
+        }
+        if (hv[1].type == giac::_VECT && hv[1]._VECTptr->size() >= 2) {
+            if ((*hv[1]._VECTptr)[0].type == giac::_IDNT) v1 = (*hv[1]._VECTptr)[0].print(contextptr);
+            if ((*hv[1]._VECTptr)[1].type == giac::_IDNT) v2 = (*hv[1]._VECTptr)[1].print(contextptr);
+        }
+        if (hv[2].type == giac::_VECT && hv[2]._VECTptr->size() >= 2) {
+            giac::gen xmin_gen = giac::evalf_double((*hv[2]._VECTptr)[0], 1, contextptr);
+            giac::gen ymin_gen = giac::evalf_double((*hv[2]._VECTptr)[1], 1, contextptr);
+            if (xmin_gen.type == giac::_DOUBLE_) xmin = xmin_gen._DOUBLE_val;
+            if (ymin_gen.type == giac::_DOUBLE_) ymin = ymin_gen._DOUBLE_val;
+        }
+        if (hv[3].type == giac::_VECT && hv[3]._VECTptr->size() >= 2) {
+            giac::gen xmax_gen = giac::evalf_double((*hv[3]._VECTptr)[0], 1, contextptr);
+            giac::gen ymax_gen = giac::evalf_double((*hv[3]._VECTptr)[1], 1, contextptr);
+            if (xmax_gen.type == giac::_DOUBLE_) xmax = xmax_gen._DOUBLE_val;
+            if (ymax_gen.type == giac::_DOUBLE_) ymax = ymax_gen._DOUBLE_val;
+        }
+        int nrows = grid._VECTptr->size();
+        if (nrows < 2) return;
+        int ncols = 0;
+        if ((*grid._VECTptr)[0].type == giac::_VECT)
+            ncols = (*grid._VECTptr)[0]._VECTptr->size();
+        if (ncols < 2) return;
+
+        if (!first_item) out << ",";
+        out << "{\"type\":\"surface3d\",\"var1\":\"" << json_escape(v1)
+            << "\",\"var2\":\"" << json_escape(v2)
+            << "\",\"expr\":\"" << json_escape(exprStr)
+            << "\",\"xmin\":" << xmin << ",\"xmax\":" << xmax
+            << ",\"ymin\":" << ymin << ",\"ymax\":" << ymax
+            << ",\"nx\":" << nrows << ",\"ny\":" << ncols << ",\"z\":[";
+        bool first_row = true;
+        for (int i = 0; i < nrows; i++) {
+            giac::gen &row = (*grid._VECTptr)[i];
+            if (!first_row) out << ",";
+            out << "[";
+            bool first_col = true;
+            if (row.type == giac::_VECT) {
+                for (int j = 0; j < ncols && j < (int)row._VECTptr->size(); j++) {
+                    giac::gen &cell = (*row._VECTptr)[j];
+                    double z = 0;
+                    bool haveZ = false;
+                    if (cell.type == giac::_VECT && cell._VECTptr->size() >= 3) {
+                        giac::gen zv = giac::evalf_double((*cell._VECTptr)[2], 1, contextptr);
+                        if (zv.type == giac::_DOUBLE_ && std::isfinite(zv._DOUBLE_val)) {
+                            z = zv._DOUBLE_val;
+                            haveZ = true;
+                        }
+                    } else {
+                        giac::gen zv = giac::evalf_double(cell, 1, contextptr);
+                        if (zv.type == giac::_DOUBLE_ && std::isfinite(zv._DOUBLE_val)) {
+                            z = zv._DOUBLE_val;
+                            haveZ = true;
+                        }
+                    }
+                    if (!first_col) out << ",";
+                    if (haveZ) out << z; else out << "null";
+                    first_col = false;
+                }
+            }
+            out << "]";
+            first_row = false;
+        }
+        out << "]}";
+        first_item = false;
+        return;
+    }
+
+    // ---- Polygons / polylines / scatter (_GROUP__VECT, _POLYGONE__VECT, at_polygone) ----
+    if (inner.is_symb_of_sommet(giac::at_polygone) || inner.is_symb_of_sommet(giac::at_polygone_ouvert)) {
+        const bool closed = inner.is_symb_of_sommet(giac::at_polygone);
+        const giac::gen &f = inner._SYMBptr->feuille;
+        if (f.type == giac::_VECT && !f._VECTptr->empty()) {
+            if (!first_item) out << ",";
+            out << "{\"type\":\"polygon\",\"filled\":" << (filled ? "true" : "false")
+                << ",\"closed\":" << (closed ? "true" : "false")
+                << ",\"label\":\"" << json_escape(label) << "\",\"pts\":[";
+            bool first_pt = true;
+            for (const auto &pt : *f._VECTptr) { plot_write_pt(out, pt, first_pt, contextptr); }
+            out << "]}";
+            first_item = false;
+            return;
+        }
+    }
+
+    if (inner.type == giac::_VECT && (inner.subtype == giac::_GROUP__VECT) &&
+        !inner._VECTptr->empty()) {
+        // Check if this _VECT is actually a single 2D/3D coordinate vector inside at_pnt
+        if (node.is_symb_of_sommet(giac::at_pnt) && inner._VECTptr->size() <= 3 &&
+            inner._VECTptr->front().type != giac::_VECT && inner._VECTptr->front().type != giac::_CPLX) {
+            double x, y, z;
+            int dim = 0;
+            if (extract_point_coords(inner, x, y, z, dim, contextptr)) {
+                if (!first_item) out << ",";
+                if (dim == 3) {
+                    out << "{\"type\":\"point3d\",\"x\":" << x << ",\"y\":" << y << ",\"z\":" << z
+                        << ",\"label\":\"" << json_escape(label) << "\"}";
+                } else {
+                    out << "{\"type\":\"point\",\"x\":" << x << ",\"y\":" << y
+                        << ",\"label\":\"" << json_escape(label) << "\"}";
+                }
+                first_item = false;
+                return;
+            }
+        }
+        bool hasNested = false;
+        for (const auto &e : *inner._VECTptr) {
+            if (e.type == giac::_VECT && e.subtype == giac::_GROUP__VECT) {
+                hasNested = true;
+                break;
+            }
+        }
+        if (hasNested) {
+            for (const auto &seg : *inner._VECTptr) {
+                if (seg.type != giac::_VECT || seg._VECTptr->empty()) continue;
+                if (!first_item) out << ",";
+                out << "{\"type\":\"" << (filled ? "polygon" : "scatter")
+                    << "\",\"filled\":" << (filled ? "true" : "false")
+                    << ",\"closed\":" << (filled ? "true" : "false")
+                    << ",\"pts\":[";
+                bool first_pt = true;
+                for (const auto &pt : *seg._VECTptr) { plot_write_pt(out, pt, first_pt, contextptr); }
+                out << "]}";
+                first_item = false;
+            }
+        } else {
+            const bool isPoly = filled;
+            if (!first_item) out << ",";
+            out << "{\"type\":\"" << (isPoly ? "polygon" : "scatter")
+                << "\",\"filled\":" << (filled ? "true" : "false")
+                << ",\"closed\":" << (isPoly ? "true" : "false")
+                << ",\"pts\":[";
+            bool first_pt = true;
+            for (const auto &pt : *inner._VECTptr) { plot_write_pt(out, pt, first_pt, contextptr); }
+            out << "]}";
+            first_item = false;
+        }
+        return;
+    }
+
+    // ---- Single 2D/3D point ----
+    if (node.is_symb_of_sommet(giac::at_pnt)) {
+        double x, y, z;
+        int dim = 0;
+        if (extract_point_coords(inner, x, y, z, dim, contextptr)) {
+            if (!first_item) out << ",";
+            if (dim == 3) {
+                out << "{\"type\":\"point3d\",\"x\":" << x << ",\"y\":" << y << ",\"z\":" << z
+                    << ",\"label\":\"" << json_escape(label) << "\"}";
+            } else {
+                out << "{\"type\":\"point\",\"x\":" << x << ",\"y\":" << y
+                    << ",\"label\":\"" << json_escape(label) << "\"}";
+            }
+            first_item = false;
+        }
+    }
 }
 
 static std::string extract_giac_plot_data(const giac::gen &result, giac::context *contextptr) {
     std::ostringstream out;
     out << "[";
-
-    giac::gen plot_data = result;
-    if (plot_data.is_symb_of_sommet(giac::at_pnt)) {
-        plot_data = giac::gen(giac::vecteur(1, plot_data), giac::_SEQ__VECT);
-    }
-    if (plot_data.type != giac::_VECT) {
-        out << "]"; return out.str();
-    }
-
     bool first_item = true;
-    for (const auto &item : *plot_data._VECTptr) {
-        giac::gen inner = item;
-        while (inner.is_symb_of_sommet(giac::at_pnt)) {
-            inner = giac::remove_at_pnt(inner);
-        }
-
-        // ---- symb_curve: 2D plots ----
-        if (inner.is_symb_of_sommet(giac::at_curve)) {
-            giac::gen &f = inner._SYMBptr->feuille;
-            if (f.type != giac::_VECT || f._VECTptr->size() < 2) continue;
-            giac::gen &meta = (*f._VECTptr)[0];
-            giac::gen &chemin = (*f._VECTptr)[1];
-            if (chemin.type != giac::_VECT || chemin._VECTptr->empty()) continue;
-
-            std::string var = "x"; double xmin = 0, xmax = 0;
-            if (meta.type == giac::_VECT && meta.subtype == 8 && meta._VECTptr->size() >= 5) {
-                auto &mv = *meta._VECTptr;
-                if (mv[1].type == giac::_IDNT) var = mv[1].print(contextptr);
-                giac::gen xmin_gen = giac::evalf_double(mv[2], 1, contextptr);
-                giac::gen xmax_gen = giac::evalf_double(mv[3], 1, contextptr);
-                if (xmin_gen.type == giac::_DOUBLE_) xmin = xmin_gen._DOUBLE_val;
-                if (xmax_gen.type == giac::_DOUBLE_) xmax = xmax_gen._DOUBLE_val;
-            }
-            if (!first_item) out << ",";
-            out << "{\"type\":\"curve\",\"var\":\"" << json_escape(var)
-                << "\",\"xmin\":" << xmin << ",\"xmax\":" << xmax << ",\"pts\":[";
-            bool first_pt = true;
-            for (const auto &pt : *chemin._VECTptr) { plot_write_pt(out, pt, first_pt, contextptr); }
-            out << "]}"; first_item = false;
-            continue;
-        }
-
-        // ---- hypersurface / hyperplan: 3D surface ----
-        if (inner.is_symb_of_sommet(giac::at_hypersurface) || inner.is_symb_of_sommet(giac::at_hyperplan)) {
-            giac::gen &f = inner._SYMBptr->feuille;
-            // hypersurface can have different arg structures. Try multiple strategies.
-            const giac::gen *pnt_data = nullptr;
-            giac::gen stripped_pnt_data;
-
-            // Strategy 1: f is a VECT of (data, equation, vars) — 3 elements
-            if (f.type == giac::_VECT && f._VECTptr->size() >= 3) {
-                giac::gen &d0 = (*f._VECTptr)[0];
-                if (d0.type == giac::_VECT && d0.subtype == 8) pnt_data = &d0;
-            }
-            // Strategy 2: f is a single GROUP__VECT containing a pnt wrapping the data
-            if (!pnt_data && f.type == giac::_VECT && f.subtype == 5 && !f._VECTptr->empty()) {
-                giac::gen &elem = (*f._VECTptr)[0];
-                stripped_pnt_data = elem;
-                while (stripped_pnt_data.is_symb_of_sommet(giac::at_pnt))
-                    stripped_pnt_data = giac::remove_at_pnt(stripped_pnt_data);
-                if (stripped_pnt_data.type == giac::_VECT && stripped_pnt_data.subtype == 8)
-                    pnt_data = &stripped_pnt_data;
-            }
-            // Strategy 3: f itself is the _PNT__VECT data
-            if (!pnt_data && f.type == giac::_VECT && f.subtype == 8) pnt_data = &f;
-
-            if (!pnt_data || pnt_data->_VECTptr->size() < 5) continue;
-            auto &hv = *pnt_data->_VECTptr;
-            giac::gen &grid = hv[4];
-            if (grid.type != giac::_VECT || grid.subtype != 5 || grid._VECTptr->empty()) continue;
-
-            double xmin=0,ymin=0,xmax=0,ymax=0;
-            std::string v1="x", v2="y";
-            if (hv[1].type==giac::_VECT && hv[1]._VECTptr->size()>=2) {
-                if ((*hv[1]._VECTptr)[0].type==giac::_IDNT) v1=(*hv[1]._VECTptr)[0].print(contextptr);
-                if ((*hv[1]._VECTptr)[1].type==giac::_IDNT) v2=(*hv[1]._VECTptr)[1].print(contextptr);
-            }
-            if (hv[2].type==giac::_VECT && hv[2]._VECTptr->size()>=2) {
-                giac::gen xmin_gen=giac::evalf_double((*hv[2]._VECTptr)[0],1,contextptr);
-                giac::gen ymin_gen=giac::evalf_double((*hv[2]._VECTptr)[1],1,contextptr);
-                if (xmin_gen.type==giac::_DOUBLE_) xmin=xmin_gen._DOUBLE_val;
-                if (ymin_gen.type==giac::_DOUBLE_) ymin=ymin_gen._DOUBLE_val;
-            }
-            if (hv[3].type==giac::_VECT && hv[3]._VECTptr->size()>=2) {
-                giac::gen xmax_gen=giac::evalf_double((*hv[3]._VECTptr)[0],1,contextptr);
-                giac::gen ymax_gen=giac::evalf_double((*hv[3]._VECTptr)[1],1,contextptr);
-                if (xmax_gen.type==giac::_DOUBLE_) xmax=xmax_gen._DOUBLE_val;
-                if (ymax_gen.type==giac::_DOUBLE_) ymax=ymax_gen._DOUBLE_val;
-            }
-            int nrows = grid._VECTptr->size();
-            if (nrows < 2) continue;
-            int ncols = 0;
-            if ((*grid._VECTptr)[0].type == giac::_VECT)
-                ncols = (*grid._VECTptr)[0]._VECTptr->size();
-            if (ncols < 2) continue;
-
-            if (!first_item) out << ",";
-            out << "{\"type\":\"surface3d\",\"var1\":\"" << json_escape(v1)
-                << "\",\"var2\":\"" << json_escape(v2)
-                << "\",\"xmin\":" << xmin << ",\"xmax\":" << xmax
-                << ",\"ymin\":" << ymin << ",\"ymax\":" << ymax
-                << ",\"nx\":" << nrows << ",\"ny\":" << ncols << ",\"z\":[";
-            bool first_row = true;
-            for (int i = 0; i < nrows; i++) {
-                giac::gen &row = (*grid._VECTptr)[i];
-                if (!first_row) out << ",";
-                out << "[";
-                bool first_col = true;
-                if (row.type == giac::_VECT) {
-                    for (int j = 0; j < ncols && j < (int)row._VECTptr->size(); j++) {
-                        giac::gen &cell = (*row._VECTptr)[j];
-                        double z = 0; bool haveZ = false;
-                        // Cell is a _POINT__VECT [x, y, z] or a raw double
-                        if (cell.type == giac::_VECT && cell._VECTptr->size() >= 3) {
-                            giac::gen zv = giac::evalf_double((*cell._VECTptr)[2], 1, contextptr);
-                            if (zv.type == giac::_DOUBLE_ && std::isfinite(zv._DOUBLE_val)) {
-                                z = zv._DOUBLE_val; haveZ = true;
-                            }
-                        } else {
-                            giac::gen zv = giac::evalf_double(cell, 1, contextptr);
-                            if (zv.type == giac::_DOUBLE_ && std::isfinite(zv._DOUBLE_val)) {
-                                z = zv._DOUBLE_val; haveZ = true;
-                            }
-                        }
-                        if (!first_col) out << ",";
-                        if (haveZ) out << z; else out << "null";
-                        first_col = false;
-                    }
-                }
-                out << "]"; first_row = false;
-            }
-            out << "]}"; first_item = false;
-            continue;
-        }
-        // ---- Direct _GROUP__VECT: scatter / polygon ----
-        if (inner.type == giac::_VECT && inner.subtype == 5 && !inner._VECTptr->empty()) {
-            bool hasNested = false;
-            for (const auto &e : *inner._VECTptr)
-                if (e.type == giac::_VECT && e.subtype == 5) { hasNested = true; break; }
-            if (hasNested) {
-                for (const auto &seg : *inner._VECTptr) {
-                    if (seg.type != giac::_VECT || seg.subtype != 5 || seg._VECTptr->empty()) continue;
-                    if (!first_item) out << ",";
-                    out << "{\"type\":\"scatter\",\"pts\":[";
-                    bool first_pt = true;
-                    for (const auto &pt : *seg._VECTptr) { plot_write_pt(out, pt, first_pt, contextptr); }
-                    out << "]}"; first_item = false;
-                }
-            } else {
-                if (!first_item) out << ",";
-                out << "{\"type\":\"scatter\",\"pts\":[";
-                bool first_pt = true;
-                for (const auto &pt : *inner._VECTptr) { plot_write_pt(out, pt, first_pt, contextptr); }
-                out << "]}"; first_item = false;
-            }
-        }
-    }
+    extract_plot_items(result, out, first_item, contextptr);
     out << "]";
     return out.str();
 }
@@ -289,6 +1226,13 @@ static std::string extract_giac_plot_data(const giac::gen &result, giac::context
 static bool contains_giac_graphic(const giac::gen &value) {
     if (value.is_symb_of_sommet(giac::at_pnt) ||
         value.is_symb_of_sommet(giac::at_curve) ||
+        value.is_symb_of_sommet(giac::at_cercle) ||
+        value.is_symb_of_sommet(giac::at_segment) ||
+        value.is_symb_of_sommet(giac::at_vector) ||
+        value.is_symb_of_sommet(giac::at_droite) ||
+        value.is_symb_of_sommet(giac::at_demi_droite) ||
+        value.is_symb_of_sommet(giac::at_polygone) ||
+        value.is_symb_of_sommet(giac::at_polygone_ouvert) ||
         value.is_symb_of_sommet(giac::at_hypersurface) ||
         value.is_symb_of_sommet(giac::at_hyperplan)) {
         return true;
@@ -301,16 +1245,19 @@ static bool contains_giac_graphic(const giac::gen &value) {
     return false;
 }
 
-
 #endif
 
-
-std::string make_result(const std::string &symbolic, const std::string &numeric = "", const std::string &error = "", bool isGraphic = false, const std::string &plotExpression = "") {
+std::string make_result(const std::string &symbolic, const std::string &numeric = "",
+                        const std::string &error = "", bool isGraphic = false,
+                        const std::string &plotExpression = "",
+                        const std::string &astJson = "", const std::string &numericAstJson = "") {
     std::ostringstream out;
     out << "{\"symbolic\":\"" << json_escape(symbolic)
         << "\",\"numeric\":\"" << json_escape(numeric)
         << "\",\"error\":\"" << json_escape(error)
-        << "\",\"latex\":\"\",\"numericLatex\":\""
+        << "\",\"latex\":\"\",\"numericLatex\":\"\""
+        << ",\"astJson\":\"" << json_escape(astJson)
+        << "\",\"numericAstJson\":\"" << json_escape(numericAstJson)
         << "\",\"backend\":\"" << json_escape(
 #if CALCULATORPLUS_WITH_GIAC
             "giac 2.0.0 native core"
@@ -338,36 +1285,37 @@ std::string evaluate_with_giac(const std::string &expr, const std::string &mode)
         ensure_giac();
         giac::gen parsed(expr, giac_context);
         giac::gen evaluated = giac::protecteval(parsed, giac::DEFAULT_EVAL_LEVEL, giac_context);
-        // A plot is already sampled by Giac. Applying evalf to the complete
-        // graphic value walks its metadata as if it were an algebraic result.
         if (mode == "Approx" && !contains_giac_graphic(evaluated)) {
             evaluated = giac::evalf(evaluated, 1, giac_context);
         }
         std::string plotData = extract_giac_plot_data(evaluated, giac_context);
         bool isGraphic = contains_giac_graphic(evaluated) || plotData != "[]";
-        // The printed graphic contains every sampled point and can be hundreds
-        // of thousands of characters wide when typeset. plotData is the only
-        // representation the UI needs for graphic results.
         std::string symbolic = isGraphic ? "" : evaluated.print(giac_context);
 
         std::string numeric;
         std::string latex;
         std::string numericLatex;
-        // Giac's TeX and whole-result evalf paths are not safe for graphic
-        // objects. They recursively walk plot metadata as algebraic values and
-        // may abort in native code instead of throwing a C++ exception.
+        std::string astJson;
+        std::string numericAstJson;
+
         if (!isGraphic) {
+            astJson = gen_to_ast(evaluated, giac_context);
             latex = giac::gen2tex(evaluated, giac_context);
             giac::gen approx = giac::evalf(evaluated, 1, giac_context);
             std::string approxText = approx.print(giac_context);
-            if (approxText != symbolic) numeric = approxText;
-            if (!numeric.empty()) numericLatex = giac::gen2tex(approx, giac_context);
+            if (approxText != symbolic) {
+                numeric = approxText;
+                numericLatex = giac::gen2tex(approx, giac_context);
+                numericAstJson = gen_to_ast(approx, giac_context);
+            }
         }
         std::ostringstream plotJson;
         plotJson << "{\"symbolic\":\"" << json_escape(symbolic)
                  << "\",\"numeric\":\"" << json_escape(numeric)
                  << "\",\"latex\":\"" << json_escape(latex)
                  << "\",\"numericLatex\":\"" << json_escape(numericLatex)
+                 << "\",\"astJson\":\"" << json_escape(astJson)
+                 << "\",\"numericAstJson\":\"" << json_escape(numericAstJson)
                  << "\",\"error\":\"\""
                  << ",\"backend\":\"giac 2.0.0 native core\""
                  << ",\"isGraphic\":" << (isGraphic ? "true" : "false");
@@ -375,12 +1323,23 @@ std::string evaluate_with_giac(const std::string &expr, const std::string &mode)
             plotJson << ",\"plotData\":\"" << json_escape(plotData) << "\"";
         }
         plotJson << "}";
-        std::string result = plotJson.str();
-        return result;
+        return plotJson.str();
     } catch (const std::exception &error) {
         return make_result("", "", error.what());
     } catch (...) {
         return make_result("", "", "Unknown giac native error");
+    }
+}
+
+std::string parse_ast_with_giac(const std::string &expr) {
+    try {
+        if (trim(expr).empty()) return "";
+        ensure_giac();
+        giac::gen parsed(expr, giac_context);
+        if (giac::is_undef(parsed)) return "";
+        return gen_to_ast(parsed, giac_context);
+    } catch (...) {
+        return "";
     }
 }
 #endif
@@ -639,11 +1598,12 @@ std::string plot_sample(const std::string &expr_str, std::string var_str,
     try {
         ensure_giac();
         if (var_str.empty()) var_str = "x";
+        if (!std::isfinite(xmin) || !std::isfinite(xmax) || xmax <= xmin) return "[]";
 
         giac::gen parsed(expr_str, giac_context);
         giac::gen simplified = giac::protecteval(parsed, giac::DEFAULT_EVAL_LEVEL, giac_context);
         giac::identificateur var_id(var_str.c_str());
-        int n = samples < 2 ? 300 : samples;
+        int n = std::clamp(samples, 2, 1600);
         double step = (xmax - xmin) / (n - 1);
 
         std::ostringstream out;
@@ -653,26 +1613,30 @@ std::string plot_sample(const std::string &expr_str, std::string var_str,
             double x = xmin + i * step;
             giac::gen substituted = giac::subst(
                 simplified, var_id, giac::gen(x), false, giac_context);
-            giac::gen approx = giac::evalf(substituted, 1, giac_context);
+            giac::gen approx = giac::evalf_double(substituted, 1, giac_context);
 
             double y = 0;
             bool valid = false;
             if (approx.type == giac::_DOUBLE_) {
-                y = approx.DOUBLE_val();
+                y = approx._DOUBLE_val;
                 valid = std::isfinite(y);
-            } else if (approx.type == giac::_FLOAT_) {
-                giac::gen real_part = giac::re(approx, giac_context);
-                if (real_part.type == giac::_DOUBLE_) {
-                    y = real_part.DOUBLE_val();
-                    valid = std::isfinite(y);
+            } else if (approx.type == giac::_INT_) {
+                y = (double)approx.val;
+                valid = true;
+            } else if (approx.type == giac::_CPLX) {
+                giac::gen im_part = giac::evalf_double(giac::im(approx, giac_context), 1, giac_context);
+                giac::gen re_part = giac::evalf_double(giac::re(approx, giac_context), 1, giac_context);
+                if (re_part.type == giac::_DOUBLE_ && im_part.type == giac::_DOUBLE_ &&
+                    std::fabs(im_part._DOUBLE_val) < 1e-9 && std::isfinite(re_part._DOUBLE_val)) {
+                    y = re_part._DOUBLE_val;
+                    valid = true;
                 }
             }
 
-            if (valid) {
-                if (!first) out << ",";
-                out << "[" << x << "," << y << "]";
-                first = false;
-            }
+            if (!first) out << ",";
+            if (valid) out << "[" << x << "," << y << "]";
+            else out << "[" << x << ",null]";
+            first = false;
         }
         out << "]";
         return out.str();
@@ -748,6 +1712,16 @@ extern "C" void calcora_engine_init(void) {
 extern "C" const char *calcora_engine_evaluate(const char *expr, const char *mode) {
     std::lock_guard<std::mutex> lock(engine_mutex);
     return keep_c_api_result(evaluate(expr ? expr : "", mode ? mode : "Auto"));
+}
+
+extern "C" const char *calcora_engine_parse_ast(const char *expr) {
+    std::lock_guard<std::mutex> lock(engine_mutex);
+#if CALCULATORPLUS_WITH_GIAC
+    return keep_c_api_result(parse_ast_with_giac(expr ? expr : ""));
+#else
+    (void) expr;
+    return keep_c_api_result("");
+#endif
 }
 
 extern "C" const char *calcora_engine_plot_sample(
@@ -829,6 +1803,11 @@ Java_dev_libchara_calcora_engine_GiacEngine_nativeEvaluateRawXcas(JNIEnv *env, j
     return string_to_jstring(env, calcora_engine_evaluate(jstring_to_string(env, expr).c_str(), "RawXcas"));
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_libchara_calcora_engine_GiacEngine_nativeParseAst(JNIEnv *env, jobject, jstring expr) {
+    return string_to_jstring(env, calcora_engine_parse_ast(jstring_to_string(env, expr).c_str()));
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_dev_libchara_calcora_engine_GiacEngine_nativeReset(JNIEnv *, jobject) {
     calcora_engine_reset();
@@ -852,6 +1831,7 @@ Java_dev_libchara_calcora_engine_GiacEngine_nativeHelp(
     JNIEnv *env, jobject, jstring command) {
     return string_to_jstring(env, calcora_engine_help(jstring_to_string(env, command).c_str()));
 }
+
 extern "C" JNIEXPORT void JNICALL
 Java_dev_libchara_calcora_engine_GiacEngine_nativeSetHelpDir(
     JNIEnv *env, jobject, jstring path) {
@@ -860,7 +1840,6 @@ Java_dev_libchara_calcora_engine_GiacEngine_nativeSetHelpDir(
     calcora_engine_set_help_dir(p);
     env->ReleaseStringUTFChars(path, p);
 }
-
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_dev_libchara_calcora_engine_GiacEngine_nativeVersion(JNIEnv *env, jobject) {

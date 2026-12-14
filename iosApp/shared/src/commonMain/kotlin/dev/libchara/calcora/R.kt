@@ -11,21 +11,29 @@ object R {
         val angle_deg = Res.string.angle_deg
         val angle_rad = Res.string.angle_rad
         val app_name = Res.string.app_name
+        val btn_aspect_auto = Res.string.btn_aspect_auto
+        val btn_aspect_equal = Res.string.btn_aspect_equal
         val btn_back = Res.string.btn_back
         val btn_clear = Res.string.btn_clear
         val btn_copy = Res.string.btn_copy
         val btn_copy_short = Res.string.btn_copy_short
         val btn_evaluate = Res.string.btn_evaluate
+        val btn_fit = Res.string.btn_fit
         val btn_grid = Res.string.btn_grid
         val btn_insert = Res.string.btn_insert
         val btn_no_grid = Res.string.btn_no_grid
         val btn_reset = Res.string.btn_reset
         val btn_run = Res.string.btn_run
+        val btn_trace = Res.string.btn_trace
         val btn_view_plot = Res.string.btn_view_plot
         val eval_approx = Res.string.eval_approx
         val eval_auto = Res.string.eval_auto
         val eval_exact = Res.string.eval_exact
         val eval_raw = Res.string.eval_raw
+        val graph_add_hint = Res.string.graph_add_hint
+        val graph_empty_hint = Res.string.graph_empty_hint
+        val graph_exprs = Res.string.graph_exprs
+        val graph_plot_btn = Res.string.graph_plot_btn
         val help_all_commands = Res.string.help_all_commands
         const val help_category_algebra = 1
         const val help_category_algebra_desc = 2
@@ -39,6 +47,10 @@ object R {
         const val help_category_plotting_desc = 10
         const val help_category_statistics = 11
         const val help_category_statistics_desc = 12
+        const val help_category_number_theory = 13
+        const val help_category_number_theory_desc = 14
+        const val help_category_complex = 15
+        const val help_category_complex_desc = 16
         val help_command_count = Res.string.help_command_count
         val help_desc = Res.string.help_desc
         val help_empty = Res.string.help_empty
@@ -68,6 +80,7 @@ object R {
         val panel_funcs = Res.string.panel_funcs
         val panel_fx = Res.string.panel_fx
         val panel_vars = Res.string.panel_vars
+        val plot_empty = Res.string.plot_empty
         val plot_hint = Res.string.plot_hint
         val plot_hint_3d = Res.string.plot_hint_3d
         val plot_preview = Res.string.plot_preview
@@ -105,6 +118,7 @@ object R {
         val settings_update_failed = Res.string.settings_update_failed
         val settings_update_latest = Res.string.settings_update_latest
         val tab_calc = Res.string.tab_calc
+        val tab_graph = Res.string.tab_graph
         val tab_help = Res.string.tab_help
         val tab_hist = Res.string.tab_hist
         val tab_set = Res.string.tab_set
@@ -134,6 +148,10 @@ object R {
         string.help_category_plotting_desc -> Res.string.help_category_plotting_desc
         string.help_category_statistics -> Res.string.help_category_statistics
         string.help_category_statistics_desc -> Res.string.help_category_statistics_desc
+        string.help_category_number_theory -> Res.string.help_category_number_theory
+        string.help_category_number_theory_desc -> Res.string.help_category_number_theory_desc
+        string.help_category_complex -> Res.string.help_category_complex
+        string.help_category_complex_desc -> Res.string.help_category_complex_desc
         else -> error("Unknown string resource id: $id")
     }
 }

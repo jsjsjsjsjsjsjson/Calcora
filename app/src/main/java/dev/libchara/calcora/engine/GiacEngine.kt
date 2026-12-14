@@ -1,6 +1,5 @@
 package dev.libchara.calcora.engine
 
-
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -57,6 +56,20 @@ object GiacEngine {
 
     fun evaluateRawXcas(input: String): CalcResult = evaluate(input, EvalMode.RawXcas)
 
+    /**
+     * Parses [expr] using Giac's native parser (without evaluation) and returns a
+     * structured [MathNode] tree, falling back to the local Xcas parser if needed.
+     */
+    fun parseAst(expr: String): MathNode {
+        if (expr.isBlank()) return MathNode.Text("")
+        if (init()) {
+            val normalized = ExpressionFormatter.toEngineInput(expr)
+            val astRaw = runCatching { nativeParseAst(normalized) }.getOrNull().orEmpty()
+            MathAstCodec.fromJson(astRaw)?.let { return it }
+        }
+        return NaturalMath.parse(expr)
+    }
+
     fun resetSession() {
         if (init()) nativeReset()
     }
@@ -82,13 +95,11 @@ object GiacEngine {
                 }
             }
         }
-        // No exact match: try giac native help for "See also" suggestions
         val native = nativeHelp(command.trim())
         if (native.contains("See also:")) {
             val see = native.substringAfter("See also:").trim()
             return "NoHelp:" + see
         }
-        // Fallback to substring search
         val suggestions = HelpParser.search(command.trim()).take(9)
         if (suggestions.isNotEmpty()) {
             return "NoHelp:" + suggestions.mapIndexed { i, name -> "${i + 1}/ $name" }.joinToString(" ")
@@ -96,37 +107,53 @@ object GiacEngine {
         return ""
     }
 
-    fun helpSearch(query: String): List<String> {
-        val r = HelpParser.search(query)
-        return r
-    }
+    fun helpSearch(query: String): List<String> = HelpParser.search(query)
     fun helpSearchScored(query: String): List<HelpParser.Scored> = HelpParser.searchScored(query)
 
-    fun plotSample(expr: String, varName: String = "x", xmin: Double = -10.0, xmax: Double = 10.0, samples: Int = 500): List<Pair<Double, Double>> {
+    fun plotSample(expr: String, varName: String = "x", xmin: Double = -10.0, xmax: Double = 10.0, samples: Int = 500): List<Pair<Double, Double>> =
+        plotSampleNullable(expr, varName, xmin, xmax, samples).mapNotNull { (x, y) -> y?.let { x to it } }
+
+    fun plotSampleNullable(
+        expr: String,
+        varName: String = "x",
+        xmin: Double = -10.0,
+        xmax: Double = 10.0,
+        samples: Int = 500
+    ): List<Pair<Double, Double?>> {
         if (!init()) return emptyList()
         val json = nativePlotSample(expr, varName, xmin, xmax, samples)
-        return parsePlotPoints(json)
+        return parsePlotPointsNullable(json)
     }
 
     private fun parseResult(input: String, mode: EvalMode, raw: String): CalcResult = runCatching {
         val json = JSONObject(raw)
         val error = json.optString("error").takeIf { it.isNotBlank() }
         CalcResult(
-            input = input, symbolic = json.optString("symbolic"), numeric = json.optString("numeric"),
-            latex = json.optString("latex"), numericLatex = json.optString("numericLatex"),
-            error = error, mode = mode, backend = json.optString("backend", "native"),
-            isPlot = json.optBoolean("isGraphic", false), plotData = json.optString("plotData", "")
+            input = input,
+            symbolic = json.optString("symbolic"),
+            numeric = json.optString("numeric"),
+            latex = json.optString("latex"),
+            numericLatex = json.optString("numericLatex"),
+            astJson = json.optString("astJson"),
+            numericAstJson = json.optString("numericAstJson"),
+            error = error,
+            mode = mode,
+            backend = json.optString("backend", "native"),
+            isPlot = json.optBoolean("isGraphic", false),
+            plotData = json.optString("plotData", "")
         )
     }.getOrElse {
         CalcResult(input = input, symbolic = raw, mode = mode, backend = "native")
     }
 
-    private fun parsePlotPoints(json: String): List<Pair<Double, Double>> = runCatching {
+    private fun parsePlotPointsNullable(json: String): List<Pair<Double, Double?>> = runCatching {
         val arr = JSONArray(json)
-        buildList {
+        buildList(arr.length()) {
             for (i in 0 until arr.length()) {
                 val pt = arr.getJSONArray(i)
-                add(Pair(pt.getDouble(0), pt.getDouble(1)))
+                val x = pt.getDouble(0)
+                val y = if (pt.isNull(1)) null else pt.optDouble(1, Double.NaN).takeIf { it.isFinite() }
+                add(x to y)
             }
         }
     }.getOrDefault(emptyList())
@@ -134,11 +161,13 @@ object GiacEngine {
     private external fun nativeInit()
     private external fun nativeEvaluate(expr: String, mode: String): String
     private external fun nativeEvaluateRawXcas(expr: String): String
+    private external fun nativeParseAst(expr: String): String
     private external fun nativeReset()
     private external fun nativeInterrupt()
     private external fun nativeVersion(): String
     private external fun nativePlotSample(expr: String, varName: String, xmin: Double, xmax: Double, samples: Int): String
     private external fun nativeHelp(command: String): String
+
     fun setLanguage(code: Int) {
         if (init()) nativeSetLanguage(code)
         val lang = when (code) { 8 -> 8; else -> 2 }

@@ -48,7 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.libchara.calcora.data.AppLanguage
@@ -61,6 +60,7 @@ import dev.libchara.calcora.data.ThemeMode
 import dev.libchara.calcora.data.UpdateCheckResult
 import dev.libchara.calcora.data.UpdateChecker
 import dev.libchara.calcora.engine.GiacEngine
+import dev.libchara.calcora.engine.MathEditorState
 import dev.libchara.calcora.ScriptActivity
 import dev.libchara.calcora.ui.HelpScreen
 import dev.libchara.calcora.ui.HistoryLine
@@ -104,7 +104,7 @@ private fun CalcoraApp(initialDestination: Destination? = null) {
     var plotData by remember { mutableStateOf<String?>(null) }
     var helpFunc by remember { mutableStateOf<String?>(null) }
     var localeKey by remember { mutableStateOf(0) }
-    var calcInput by remember { mutableStateOf(TextFieldValue("")) }
+    var calcState by remember { mutableStateOf(MathEditorState()) }
     var calcResult by remember { mutableStateOf<dev.libchara.calcora.engine.CalcResult?>(null) }
     var calcMode by remember { mutableStateOf(settings.defaultEvalMode) }
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
@@ -160,8 +160,8 @@ private fun CalcoraApp(initialDestination: Destination? = null) {
                     }, label = "nav") { dest ->
                     when (dest) {
                         Destination.Calculator -> MainCalculatorScreen(
-                            contentPadding = padding, calcInput = calcInput, calcResult = calcResult, calcMode = calcMode, calcHistory = calcHistoryLines,
-                            onInputChange = { calcInput = it }, onResultChange = { calcResult = it }, onModeChange = { calcMode = it },
+                            contentPadding = padding, calcState = calcState, calcResult = calcResult, calcMode = calcMode, calcHistory = calcHistoryLines,
+                            onStateChange = { calcState = it }, onResultChange = { calcResult = it }, onModeChange = { calcMode = it },
                             restoreExpression = restoreRequest?.expression,
                             onRestoreConsumed = { restoreRequest = null },
                             onResult = { history = historyStore.add(it, settings.historyLimit) },

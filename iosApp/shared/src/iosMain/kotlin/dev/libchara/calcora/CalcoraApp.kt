@@ -42,7 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.ComposeUIViewController
@@ -57,6 +56,7 @@ import dev.libchara.calcora.data.UpdateChecker
 import dev.libchara.calcora.engine.CalcResult
 import dev.libchara.calcora.engine.EvalMode
 import dev.libchara.calcora.engine.GiacEngine
+import dev.libchara.calcora.engine.MathEditorState
 import dev.libchara.calcora.ui.CasTerminalScreen
 import dev.libchara.calcora.ui.HelpScreen
 import dev.libchara.calcora.ui.HistoryLine
@@ -97,7 +97,7 @@ fun CalcoraApp() {
     var plotData by remember { mutableStateOf<String?>(null) }
     var helpFunction by remember { mutableStateOf<String?>(null) }
     var localeKey by remember { mutableStateOf(0) }
-    var input by remember { mutableStateOf(TextFieldValue()) }
+    var calcState by remember { mutableStateOf(MathEditorState()) }
     var result by remember { mutableStateOf<CalcResult?>(null) }
     var mode by remember { mutableStateOf(settings.defaultEvalMode) }
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
@@ -154,9 +154,9 @@ fun CalcoraApp() {
                     ) { page ->
                         when (page) {
                             Destination.Calculator -> MainCalculatorScreen(
-                                contentPadding = padding, calcInput = input, calcResult = result,
+                                contentPadding = padding, calcState = calcState, calcResult = result,
                                 calcMode = mode, calcHistory = calculatorHistory,
-                                onInputChange = { input = it }, onResultChange = { result = it },
+                                onStateChange = { calcState = it }, onResultChange = { result = it },
                                 onModeChange = { mode = it }, restoreExpression = restoreRequest?.expression,
                                 onRestoreConsumed = { restoreRequest = null },
                                 onResult = { history = historyStore.add(it, settings.historyLimit) },
