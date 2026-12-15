@@ -1,14 +1,20 @@
 package dev.libchara.calcora
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.libchara.calcora.data.FileSessionStorage
+import dev.libchara.calcora.data.WorkspaceSession
 import dev.libchara.calcora.engine.EvalMode
 import dev.libchara.calcora.engine.GiacEngine
 import dev.libchara.calcora.engine.MathAstCodec
 import dev.libchara.calcora.engine.MathEditorState
 import dev.libchara.calcora.engine.MathNode
+import dev.libchara.calcora.engine.VarKind
+import dev.libchara.calcora.ui.HistoryLine
 import dev.libchara.calcora.ui.PlotItem
 import dev.libchara.calcora.ui.parsePlotData
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -79,6 +85,32 @@ class GiacEngineInstrumentedTest {
         val sumListAst = GiacEngine.parseAst("sum([1,2,3,4])")
         assertEquals("sum([1,2,3,4])", MathEditorState.fromMathNode(sumListAst).toGiac())
         assertEquals("10", GiacEngine.evaluate("sum([1,2,3,4])", EvalMode.Auto).symbolic)
+
+        val indefSumAst = GiacEngine.parseAst("sum(1/(x*(x+1)),x)")
+        assertTrue(indefSumAst is MathNode.Summation && indefSumAst.lower == null && indefSumAst.upper == null)
+        val indefSumRoundTrip = MathEditorState.fromMathNode(indefSumAst).toGiac()
+        assertFalse("Unexpected bounds in $indefSumRoundTrip", ",1,n" in indefSumRoundTrip)
+        assertEquals("-1/x", GiacEngine.evaluate(indefSumRoundTrip, EvalMode.Auto).symbolic)
+
+        val modAst = GiacEngine.parseAst("15 mod 6")
+        val modRoundTrip = MathEditorState.fromMathNode(modAst).toGiac()
+        assertEquals("15 mod 6", modRoundTrip)
+        val modRes = GiacEngine.evaluate(modRoundTrip, EvalMode.Auto)
+        assertNull(modRes.error, modRes.error)
+        assertEquals("3 mod 6", modRes.symbolic)
+
+        val chainedModAst = GiacEngine.parseAst("(72 mod 7) mod 0")
+        val chainedModRoundTrip = MathEditorState.fromMathNode(chainedModAst).toGiac()
+        val chainedModRes = GiacEngine.evaluate(chainedModRoundTrip, EvalMode.Auto)
+        assertNull(chainedModRes.error, chainedModRes.error)
+        assertEquals("2", chainedModRes.symbolic)
+
+        val editor = MathEditorState.fromMathNode(indefSumAst)
+        val encodedInputAst = MathAstCodec.toJson(editor.toRenderTree().first)
+        val decodedInputAst = MathAstCodec.fromJson(encodedInputAst) as MathNode.Summation
+        assertTrue(decodedInputAst.expression is MathNode.Fraction)
+        assertNull(decodedInputAst.lower)
+        assertNull(decodedInputAst.upper)
     }
 
     @Test
@@ -117,5 +149,127 @@ class GiacEngineInstrumentedTest {
         assertNull(approximatePlot.error, approximatePlot.error)
         assertTrue(approximatePlot.isPlot)
         assertTrue(approximatePlot.plotData.isNotBlank())
+    }
+
+    @Test
+    fun variableManagerSessionArchivesAndAnsWorkEndToEnd() {
+        assertTrue(GiacEngine.init())
+        GiacEngine.resetSession()
+
+        assertTrue(GiacEngine.setVariable("x", "3/2").ok)
+        assertTrue(GiacEngine.setVariable("f", "(t)->(t^2+1)").ok)
+        assertNull(GiacEngine.evaluateRawXcas("assume(a>0)").error)
+
+        val vars = GiacEngine.inspectVariables()
+        val xVar = vars.firstOrNull { it.name == "x" }
+        assertNotNull(xVar)
+        assertEquals(VarKind.Var, xVar!!.kind)
+        assertEquals("3/2", xVar.valueText)
+        assertEquals("1.5", xVar.approxText)
+
+        val fVar = vars.firstOrNull { it.name == "f" }
+        assertNotNull(fVar)
+        assertEquals(VarKind.Func, fVar!!.kind)
+        assertEquals(listOf("t"), fVar.params)
+        assertEquals("10", GiacEngine.evaluate("f(3)", EvalMode.Auto).symbolic)
+
+        val aVar = vars.firstOrNull { it.name == "a" }
+        assertNotNull(aVar)
+        assertEquals(VarKind.Assume, aVar!!.kind)
+
+        assertEquals("7", GiacEngine.evaluate("3+4", EvalMode.Auto).symbolic)
+        assertEquals("14", GiacEngine.evaluate("ans()*2", EvalMode.Auto).symbolic)
+
+        val archive = GiacEngine.exportSessionArchive()
+        assertTrue(archive.startsWith("GIAC_B64:"))
+
+        GiacEngine.resetSession()
+        assertTrue(GiacEngine.inspectVariables().isEmpty())
+        assertEquals("x", GiacEngine.evaluate("x", EvalMode.Auto).symbolic)
+
+        val restore = GiacEngine.restoreSessionArchive(archive)
+        assertTrue(restore.error, restore.ok)
+        assertEquals("3/2", GiacEngine.evaluate("x", EvalMode.Auto).symbolic)
+        assertEquals("26", GiacEngine.evaluate("f(5)", EvalMode.Auto).symbolic)
+        assertTrue(GiacEngine.inspectVariables().any { it.name == "a" && it.kind == VarKind.Assume })
+
+        assertTrue(GiacEngine.purgeVariable("x").ok)
+        assertFalse(GiacEngine.inspectVariables().any { it.name == "x" })
+
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "calcora_session_test_${System.nanoTime()}")
+        try {
+            val store = FileSessionStorage(tempDir)
+            val saved = WorkspaceSession(
+                id = "ws_test",
+                title = "Research",
+                updatedAt = 123456L,
+                evalMode = EvalMode.Exact,
+                giacArchive = archive,
+                history = listOf(HistoryLine(input = "f(3)", result = GiacEngine.evaluate("f(3)", EvalMode.Exact))),
+                varCount = 3
+            )
+            store.saveSession(saved)
+            store.setActiveSessionId("ws_test")
+            assertEquals("ws_test", store.activeSessionId())
+            val reloaded = store.loadSession("ws_test")
+            assertNotNull(reloaded)
+            assertEquals("Research", reloaded!!.title)
+            assertEquals(archive, reloaded.giacArchive)
+            assertEquals(1, reloaded.history.size)
+            store.deleteSession("ws_test")
+            assertTrue(store.listSessions().isEmpty())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun directNumericDataImportAndExportWorkForLargeListsAndMatrices() {
+        assertTrue(GiacEngine.init())
+        GiacEngine.resetSession()
+
+        val bigList = DoubleArray(50_000) { i -> (i % 100) * 0.5 }
+        val listRes = GiacEngine.setVariableData("big_vec", bigList, rows = 1, cols = 50_000, isMatrix = false)
+        assertTrue(listRes.error, listRes.ok)
+        assertEquals("50000", GiacEngine.evaluate("size(big_vec)", EvalMode.Exact).symbolic)
+
+        val exportedList = GiacEngine.exportVariableData("big_vec")
+        assertNull(exportedList.error)
+        assertFalse(exportedList.isMatrix)
+        assertEquals(50_000, exportedList.colCount)
+        assertEquals(0.0, exportedList.rows.first()[0], 1e-12)
+        assertEquals(1.5, exportedList.rows.first()[3], 1e-12)
+
+        val matRes = GiacEngine.setVariableData("m_data", doubleArrayOf(1.0, 2.5, 3.0, -4.0), rows = 2, cols = 2, isMatrix = true)
+        assertTrue(matRes.error, matRes.ok)
+        assertEquals("-11.5", GiacEngine.evaluate("det(m_data)", EvalMode.Exact).symbolic)
+        val exportedMat = GiacEngine.exportVariableData("m_data")
+        assertNull(exportedMat.error)
+        assertTrue(exportedMat.isMatrix)
+        assertEquals(2, exportedMat.rowCount)
+        assertEquals(2, exportedMat.colCount)
+        assertEquals(listOf(listOf(1.0, 2.5), listOf(3.0, -4.0)), exportedMat.rows)
+    }
+
+    @Test
+    fun millionElementFftAndVariableInspectionDoNotOom() {
+        assertTrue(GiacEngine.init())
+        GiacEngine.resetSession()
+
+        val million = DoubleArray(1_000_000) { i -> kotlin.math.sin(i * 0.01) }
+        val setRes = GiacEngine.setVariableData("million_vec", million, rows = 1, cols = 1_000_000, isMatrix = false)
+        assertTrue(setRes.error, setRes.ok)
+
+        val fftRes = GiacEngine.evaluate("fft(million_vec)", EvalMode.Exact)
+        assertFalse(fftRes.error, fftRes.isError)
+        assertTrue(fftRes.symbolic.contains("1000000 items"))
+        assertTrue(fftRes.symbolic.length < 4096)
+        assertTrue(fftRes.astJson.isEmpty())
+
+        val vars = GiacEngine.inspectVariables()
+        val entry = vars.firstOrNull { it.name == "million_vec" }
+        assertNotNull(entry)
+        assertTrue(entry!!.valueText.contains("1000000 items"))
+        assertTrue(entry.valueText.length <= 2100)
     }
 }

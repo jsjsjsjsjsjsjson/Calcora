@@ -68,6 +68,8 @@ class JSONArray internal constructor(private val values: MutableList<JsonElement
     fun getDouble(index: Int): Double = (values[index] as JsonPrimitive).double
     fun optDouble(index: Int, fallback: Double = Double.NaN): Double =
         (values.getOrNull(index) as? JsonPrimitive)?.doubleOrNull ?: fallback
+    fun optString(index: Int, fallback: String = ""): String =
+        (values.getOrNull(index) as? JsonPrimitive)?.contentOrNull ?: fallback
     fun isNull(index: Int): Boolean = values.getOrNull(index) == null || values[index] is JsonNull
     override fun toString(): String = element().toString()
 }

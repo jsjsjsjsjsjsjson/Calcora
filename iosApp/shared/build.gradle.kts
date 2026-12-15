@@ -13,9 +13,8 @@ val generatedAndroidSources = layout.buildDirectory.dir("generated/androidSource
 
 val iosSourceExcludes = listOf(
     "dev/libchara/calcora/MainActivity.kt",
-    "dev/libchara/calcora/ScriptActivity.kt",
-    "dev/libchara/calcora/TerminalActivity.kt",
     "dev/libchara/calcora/data/HistoryStore.kt",
+    "dev/libchara/calcora/data/SessionStore.kt",
     "dev/libchara/calcora/data/SettingsStore.kt",
     "dev/libchara/calcora/data/UpdateChecker.kt",
     "dev/libchara/calcora/engine/GiacEngine.kt",
@@ -33,7 +32,8 @@ val syncIosKotlinSources by tasks.registering(Sync::class) {
 val syncIosResources by tasks.registering(Sync::class) {
     from(repositoryRoot.resolve("app/src/main/res/values/strings.xml")) { into("values") }
     from(repositoryRoot.resolve("app/src/main/res/values-zh/strings.xml")) { into("values-zh") }
-    from(repositoryRoot.resolve("app/src/main/res/font/ibm_3270_regular.ttf")) { into("font") }
+    from(repositoryRoot.resolve("app/src/main/res/font/ibm_plex_mono_regular.ttf")) { into("font") }
+    from(repositoryRoot.resolve("app/src/main/res/font/ibm_plex_mono_italic.ttf")) { into("font") }
     from(repositoryRoot.resolve("app/src/main/assets/aide_cas")) { into("files") }
     from(repositoryRoot.resolve("app/src/main/assets/zh/aide_cas")) { into("files/zh") }
     into(generatedResources)

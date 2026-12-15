@@ -7,8 +7,11 @@ import org.jetbrains.skia.FontStyle
 class Typeface internal constructor(internal val native: org.jetbrains.skia.Typeface) {
     companion object {
         const val NORMAL = 0
-        fun create(name: String, @Suppress("UNUSED_PARAMETER") style: Int): Typeface =
-            Typeface(FontMgr.default.matchFamilyStyle(name, FontStyle.NORMAL)!!)
+        const val ITALIC = 2
+        fun create(name: String, style: Int): Typeface {
+            val fontStyle = if (style == ITALIC) FontStyle.ITALIC else FontStyle.NORMAL
+            return Typeface(FontMgr.default.matchFamilyStyle(name, fontStyle)!!)
+        }
     }
 }
 

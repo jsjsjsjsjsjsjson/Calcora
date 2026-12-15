@@ -87,6 +87,10 @@ class HelpExamplesRoundTripTest {
                     if ("sum([1,2,3,4])" in example) {
                         assertFalse("Fabricated bounds for list sum: $engineInput", ",k,1,n" in engineInput)
                     }
+                    if (example == "sum(1/(x*(x+1)),x)") {
+                        assertTrue("Expected indefinite Summation AST for $example", parsed is MathNode.Summation && parsed.lower == null && parsed.upper == null)
+                        assertFalse("Fabricated bounds for indefinite sum: $engineInput", ",1,n)" in engineInput)
+                    }
                     if ("binomial(4,2,p)" in example || "binomial(4,0,0.5)" in example) {
                         assertTrue("Dropped 3rd binomial arg in $example -> $engineInput", engineInput.contains(",p)") || engineInput.contains(",0.5)"))
                     }

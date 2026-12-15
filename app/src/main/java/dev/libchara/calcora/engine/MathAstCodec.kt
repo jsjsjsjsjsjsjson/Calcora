@@ -14,6 +14,92 @@ object MathAstCodec {
         return runCatching { decodeNode(JSONObject(raw)) }.getOrNull()
     }
 
+    fun toJson(node: MathNode): String = encodeNode(node).toString()
+
+    private fun encodeNode(node: MathNode): JSONObject = when (node) {
+        is MathNode.Text -> JSONObject().put("t", "txt").put("v", node.value)
+        is MathNode.Placeholder -> JSONObject().put("t", "txt").put("v", "")
+        is MathNode.Slot -> encodeNode(node.content)
+        is MathNode.Row -> {
+            val arr = JSONArray()
+            node.items.forEach { child ->
+                if (child !is MathNode.Placeholder) arr.put(encodeNode(child))
+            }
+            JSONObject().put("t", "row").put("items", arr)
+        }
+        is MathNode.Fraction -> JSONObject()
+            .put("t", "frac")
+            .put("num", encodeNode(node.numerator))
+            .put("den", encodeNode(node.denominator))
+        is MathNode.Script -> JSONObject().apply {
+            put("t", "scr")
+            put("base", encodeNode(node.base))
+            node.superscript?.let { put("sup", encodeNode(it)) }
+            node.subscript?.let { put("sub", encodeNode(it)) }
+        }
+        is MathNode.Root -> JSONObject().apply {
+            put("t", "root")
+            put("rad", encodeNode(node.radicand))
+            node.index?.let { put("idx", encodeNode(it)) }
+        }
+        is MathNode.Integral -> JSONObject().apply {
+            put("t", "int")
+            node.integrand?.let { put("body", encodeNode(it)) }
+            node.variable?.let { put("var", encodeNode(it)) }
+            node.lower?.let { put("lo", encodeNode(it)) }
+            node.upper?.let { put("hi", encodeNode(it)) }
+        }
+        is MathNode.Summation -> JSONObject().apply {
+            put("t", "sum")
+            put("prod", node.isProduct)
+            node.expression?.let { put("body", encodeNode(it)) }
+            node.index?.let { put("idx", encodeNode(it)) }
+            node.lower?.let { put("lo", encodeNode(it)) }
+            node.upper?.let { put("hi", encodeNode(it)) }
+        }
+        is MathNode.Derivative -> JSONObject().apply {
+            put("t", "der")
+            put("body", encodeNode(node.expression))
+            node.variable?.let { put("var", encodeNode(it)) }
+            node.order?.let { put("ord", encodeNode(it)) }
+        }
+        is MathNode.Limit -> JSONObject().apply {
+            put("t", "lim")
+            put("body", encodeNode(node.expression))
+            node.variable?.let { put("var", encodeNode(it)) }
+            node.point?.let { put("pt", encodeNode(it)) }
+            node.direction?.let { put("dir", encodeNode(it)) }
+        }
+        is MathNode.Delimited -> JSONObject()
+            .put("t", "del")
+            .put("l", node.left)
+            .put("c", encodeNode(node.content))
+            .put("r", node.right)
+        is MathNode.Matrix -> {
+            val rowsArr = JSONArray()
+            node.rows.forEach { row ->
+                val rowArr = JSONArray()
+                row.forEach { cell -> rowArr.put(encodeNode(cell)) }
+                rowsArr.put(rowArr)
+            }
+            JSONObject().put("t", "mat").put("rows", rowsArr)
+        }
+        is MathNode.Overline -> JSONObject().put("t", "over").put("c", encodeNode(node.content))
+        is MathNode.Binom -> JSONObject()
+            .put("t", "binom")
+            .put("top", encodeNode(node.top))
+            .put("bot", encodeNode(node.bottom))
+        is MathNode.Piecewise -> {
+            val casesArr = JSONArray()
+            node.cases.forEach { c ->
+                val obj = JSONObject().put("val", encodeNode(c.value))
+                c.condition?.let { obj.put("cond", encodeNode(it)) }
+                casesArr.put(obj)
+            }
+            JSONObject().put("t", "pw").put("cases", casesArr)
+        }
+    }
+
     private fun decodeNode(obj: JSONObject): MathNode {
         return when (obj.optString("t", "txt")) {
             "txt" -> MathNode.Text(obj.optString("v", ""))

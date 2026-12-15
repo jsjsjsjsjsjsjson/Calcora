@@ -17,8 +17,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +45,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -58,6 +61,8 @@ import dev.libchara.calcora.engine.MathEditorState
 import dev.libchara.calcora.engine.MathNode
 import dev.libchara.calcora.engine.MathSource
 import dev.libchara.calcora.engine.NaturalMath
+import dev.libchara.calcora.engine.applyImeDelta
+import dev.libchara.calcora.engine.computeImeTextDelta
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
@@ -65,6 +70,36 @@ import kotlin.math.max
 import kotlin.math.sin
 
 private const val IME_SENTINEL = "  "
+private const val IME_BUFFER_RESET_LIMIT = 48
+
+private class ImeEditorBridge(var current: MathEditorState) {
+    var lastDispatched: MathEditorState? = null
+}
+
+private const val MAX_CANVAS_PX = 200_000f
+private const val MAX_DISPLAY_TEXT_LEN = 1500
+private const val MAX_AST_JSON_LEN = 65_536
+
+private data class MathTypefaces(val regular: Typeface, val italic: Typeface)
+
+private object MathFontHolder {
+    var cached: MathTypefaces? = null
+}
+
+@Composable
+private fun rememberMathTypefaces(): MathTypefaces {
+    val existing = MathFontHolder.cached
+    if (existing != null) return existing
+    val context = LocalContext.current
+    return remember {
+        MathFontHolder.cached ?: MathTypefaces(
+            regular = context.resources.getFont(R.font.ibm_plex_mono_regular),
+            italic = context.resources.getFont(R.font.ibm_plex_mono_italic)
+        ).also {
+            MathFontHolder.cached = it
+        }
+    }
+}
 
 /**
  * Genuine 2-D structured math editor (HP Prime / Casio ClassWiz style).
@@ -82,27 +117,55 @@ fun NaturalMathEditor(
 ) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val fontPx = with(density) { fontSize.sp.toPx() }
-    val mathTypeface = remember(context) { context.resources.getFont(R.font.ibm_3270_regular) }
+    val typefaces = rememberMathTypefaces()
+
+    val bridge = remember { ImeEditorBridge(state) }
+    var imeValue by remember { mutableStateOf(TextFieldValue(IME_SENTINEL, selection = TextRange(1))) }
+    val externalStateChanged = state !== bridge.lastDispatched
+    if (externalStateChanged) {
+        bridge.current = state
+        bridge.lastDispatched = state
+    }
+    SideEffect {
+        if (externalStateChanged && (imeValue.text != IME_SENTINEL || imeValue.selection != TextRange(1) || imeValue.composition != null)) {
+            imeValue = TextFieldValue(IME_SENTINEL, selection = TextRange(1))
+        }
+    }
+
+    fun dispatchState(next: MathEditorState) {
+        bridge.current = next
+        bridge.lastDispatched = next
+        onStateChange(next)
+    }
 
     val (renderTree, slotPaths) = remember(state.root, state.cursor.path) {
         state.toRenderTree()
     }
-    val layout = remember(renderTree, fontPx, colors.onSurface, colors.primary, colors.secondary, syntaxHighlighting, mathTypeface) {
+    val typesetter = remember(colors.onSurface, colors.primary, colors.secondary, syntaxHighlighting, typefaces) {
         MathTypesetter(
             colors.onSurface,
             if (syntaxHighlighting) colors.primary else colors.onSurface,
             if (syntaxHighlighting) colors.secondary else colors.onSurface,
-            mathTypeface
-        ).layout(renderTree, fontPx)
+            typefaces.regular,
+            typefaces.italic
+        )
+    }
+    val layout = remember(renderTree, fontPx, typesetter) {
+        typesetter.layout(renderTree, fontPx)
     }
 
     val focusRequester = remember { FocusRequester() }
     val scroll = rememberScrollState()
     val horizontalPaddingPx = with(density) { 10.dp.toPx() }
-    val contentWidth = with(density) { (layout.width + horizontalPaddingPx * 2).toDp() }.coerceAtLeast(1.dp)
-    val contentHeight = with(density) { (layout.height + 14.dp.toPx()).toDp() }.coerceAtLeast(56.dp)
+    val contentWidth = with(density) { (layout.width + horizontalPaddingPx * 2).coerceAtMost(MAX_CANVAS_PX).toDp() }.coerceAtLeast(1.dp)
+    val contentHeight = with(density) { (layout.height + 14.dp.toPx()).coerceAtMost(MAX_CANVAS_PX).toDp() }.coerceAtLeast(56.dp)
+
+    fun requestKeyboard() {
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
 
     val activeSlotId = remember(slotPaths, state.cursor.path) {
         slotPaths.entries.firstOrNull { it.value == state.cursor.path }?.key ?: 1
@@ -124,24 +187,33 @@ fun NaturalMathEditor(
 
     LaunchedEffect(activeCaret?.x, layout.width) {
         if (activeCaret != null) {
-            scroll.animateScrollTo((activeCaret.x - 160f).coerceAtLeast(0f).toInt())
+            val target = (activeCaret.x - 160f).coerceAtLeast(0f).toInt()
+            if (abs(target - scroll.value) > 120) {
+                scroll.animateScrollTo(target)
+            } else if (target != scroll.value) {
+                scroll.scrollTo(target)
+            }
         }
     }
 
     Box(
         modifier = modifier
             .height(contentHeight)
+            .pointerInput(Unit) {
+                detectTapGestures { requestKeyboard() }
+            }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
-                    Key.DirectionLeft -> { onStateChange(state.moveLeft()); true }
-                    Key.DirectionRight -> { onStateChange(state.moveRight()); true }
-                    Key.DirectionUp -> { onStateChange(state.moveUp()); true }
-                    Key.DirectionDown -> { onStateChange(state.moveDown()); true }
-                    Key.Backspace -> { onStateChange(state.backspace()); true }
+                    Key.DirectionLeft -> { dispatchState(bridge.current.moveLeft()); true }
+                    Key.DirectionRight -> { dispatchState(bridge.current.moveRight()); true }
+                    Key.DirectionUp -> { dispatchState(bridge.current.moveUp()); true }
+                    Key.DirectionDown -> { dispatchState(bridge.current.moveDown()); true }
+                    Key.Backspace -> { dispatchState(bridge.current.backspace()); true }
                     Key.Enter, Key.NumPadEnter -> { onDone(); true }
                     Key.Tab -> {
-                        onStateChange(if (event.isShiftPressed) state.moveLeft() else state.moveRight())
+                        val cur = bridge.current
+                        dispatchState(if (event.isShiftPressed) cur.moveLeft() else cur.moveRight())
                         true
                     }
                     else -> false
@@ -176,9 +248,10 @@ fun NaturalMathEditor(
                             }
                             if (nearest != null) {
                                 val targetPath = slotPaths[nearest.slotId].orEmpty()
-                                onStateChange(state.moveCursorOnly(EditCursor(targetPath, nearest.index)))
+                                imeValue = TextFieldValue(IME_SENTINEL, selection = TextRange(1))
+                                dispatchState(bridge.current.moveCursorOnly(EditCursor(targetPath, nearest.index)))
                             }
-                            focusRequester.requestFocus()
+                            requestKeyboard()
                         }
                     }
             ) {
@@ -247,17 +320,23 @@ fun NaturalMathEditor(
                 drawIntoCanvas { composeCanvas ->
                     val canvas = composeCanvas.nativeCanvas
                     layout.texts.forEach { item ->
-                        item.paint.color = item.color.toArgbCompat()
+                        item.paint.color = item.argb
                         canvas.drawText(item.text, originX + item.x, originY + item.baseline, item.paint)
                     }
                     layout.lines.forEach { line ->
-                        line.paint.color = line.color.toArgbCompat()
+                        line.paint.color = line.argb
                         canvas.drawLine(originX + line.x1, originY + line.y1, originX + line.x2, originY + line.y2, line.paint)
                     }
                 }
-
-                // Blinking caret
-                if (!state.cursor.hasSelection && activeCaret != null) {
+            }
+            if (!state.cursor.hasSelection && activeCaret != null) {
+                Canvas(
+                    Modifier
+                        .width(contentWidth)
+                        .height(contentHeight)
+                ) {
+                    val originX = horizontalPaddingPx
+                    val originY = (size.height - layout.height) / 2f
                     drawLine(
                         colors.primary.copy(alpha = cursorAlpha),
                         Offset(originX + activeCaret.x, originY + activeCaret.top),
@@ -268,33 +347,38 @@ fun NaturalMathEditor(
             }
         }
 
-        // Hidden 1-pixel IME bridge using a 2-space sentinel buffer so soft-keyboard
-        // typing, backspace, paste, and IME arrow swipes drive MathEditorState cleanly.
-        val sentinelValue = remember(state.root, state.cursor) {
-            TextFieldValue(IME_SENTINEL, selection = TextRange(1))
-        }
+        // Sticky sentinel-padded IME bridge: keeps native composing/batch input intact
+        // across keystrokes without resetting TextFieldValue or dropping concurrent edits.
         BasicTextField(
-            value = sentinelValue,
+            value = imeValue,
             onValueChange = { proposed ->
-                val text = proposed.text
-                when {
-                    text == IME_SENTINEL && proposed.selection.collapsed -> {
-                        when (proposed.selection.start) {
-                            0 -> onStateChange(state.moveLeft())
-                            2 -> onStateChange(state.moveRight())
-                        }
-                    }
-                    text.length < IME_SENTINEL.length -> {
-                        onStateChange(state.backspace())
-                    }
-                    text.length > IME_SENTINEL.length -> {
-                        val prefixLen = if (text.startsWith(" ")) 1 else 0
-                        val suffixLen = if (text.endsWith(" ") && text.length - prefixLen >= 1) 1 else 0
-                        val inserted = text.substring(prefixLen, (text.length - suffixLen).coerceAtLeast(prefixLen))
-                        if (inserted.isNotEmpty()) {
-                            onStateChange(state.insertText(inserted))
-                        }
-                    }
+                val old = imeValue
+                val delta = computeImeTextDelta(
+                    oldText = old.text,
+                    oldSelStart = old.selection.start,
+                    oldSelEnd = old.selection.end,
+                    newText = proposed.text,
+                    newSelStart = proposed.selection.start,
+                    newSelEnd = proposed.selection.end,
+                    isComposing = proposed.composition != null
+                )
+                val touchedSentinelEdge =
+                    proposed.selection.min < 1 ||
+                    proposed.selection.max > (proposed.text.length - 1).coerceAtLeast(0)
+                val bufferTooLarge =
+                    proposed.composition == null && proposed.text.length > IME_BUFFER_RESET_LIMIT
+
+                imeValue = if (touchedSentinelEdge || bufferTooLarge ||
+                    proposed.text.length < 2 || !proposed.text.startsWith(" ") || !proposed.text.endsWith(" ")
+                ) {
+                    TextFieldValue(IME_SENTINEL, selection = TextRange(1))
+                } else {
+                    proposed
+                }
+
+                if (delta.arrowMove != 0 || delta.deleted > 0 || delta.inserted.isNotEmpty()) {
+                    val next = bridge.current.applyImeDelta(delta)
+                    dispatchState(next)
                 }
             },
             modifier = Modifier
@@ -329,18 +413,27 @@ fun NaturalMathView(
     }
     val resolvedColor = if (color == Color.Unspecified) MaterialTheme.colorScheme.onSurface else color
     val density = LocalDensity.current
-    val context = LocalContext.current
     val fontPx = with(density) { fontSize.sp.toPx() }
-    val mathTypeface = remember(context) { context.resources.getFont(R.font.ibm_3270_regular) }
+    val typefaces = rememberMathTypefaces()
     val astNode = remember(astJson, displaySource, sourceKind) {
-        MathAstCodec.fromJson(astJson) ?: NaturalMath.parse(displaySource, sourceKind)
+        val parsedAst = if (astJson.length <= MAX_AST_JSON_LEN) MathAstCodec.fromJson(astJson) else null
+        parsedAst ?: NaturalMath.parse(displaySource, sourceKind)
     }
-    val layout = remember(astNode, fontPx, resolvedColor, mathTypeface) {
-        MathTypesetter(resolvedColor, resolvedColor, resolvedColor, mathTypeface)
-            .layout(astNode, fontPx)
+    val typesetter = remember(resolvedColor, typefaces) {
+        MathTypesetter(
+            resolvedColor,
+            resolvedColor,
+            resolvedColor,
+            typefaces.regular,
+            typefaces.italic,
+            maxLeafChars = MAX_DISPLAY_TEXT_LEN
+        )
     }
-    val width = with(density) { (layout.width + 8.dp.toPx()).toDp() }.coerceAtLeast(1.dp)
-    val height = with(density) { (layout.height + 8.dp.toPx()).toDp() }.coerceAtLeast(minHeight)
+    val layout = remember(astNode, fontPx, typesetter) {
+        typesetter.layout(astNode, fontPx)
+    }
+    val width = with(density) { (layout.width + 8.dp.toPx()).coerceAtMost(MAX_CANVAS_PX).toDp() }.coerceAtLeast(1.dp)
+    val height = with(density) { (layout.height + 8.dp.toPx()).coerceAtMost(MAX_CANVAS_PX).toDp() }.coerceAtLeast(minHeight)
     val scroll = rememberScrollState()
     Box(modifier.height(height).horizontalScroll(scroll), contentAlignment = Alignment.CenterEnd) {
         Canvas(Modifier.width(width).height(height)) {
@@ -349,11 +442,11 @@ fun NaturalMathView(
             drawIntoCanvas { composeCanvas ->
                 val canvas = composeCanvas.nativeCanvas
                 layout.texts.forEach { item ->
-                    item.paint.color = item.color.toArgbCompat()
+                    item.paint.color = item.argb
                     canvas.drawText(item.text, ox + item.x, oy + item.baseline, item.paint)
                 }
                 layout.lines.forEach { line ->
-                    line.paint.color = line.color.toArgbCompat()
+                    line.paint.color = line.argb
                     canvas.drawLine(ox + line.x1, oy + line.y1, ox + line.x2, oy + line.y2, line.paint)
                 }
             }
@@ -372,8 +465,24 @@ private data class MathLayout(
     val slotCarets: List<SlotCaret> = emptyList()
 )
 
-private data class DrawText(val text: String, val x: Float, val baseline: Float, val paint: Paint, val color: Color)
-private data class DrawLine(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val paint: Paint, val color: Color)
+private data class DrawText(
+    val text: String,
+    val x: Float,
+    val baseline: Float,
+    val paint: Paint,
+    val color: Color,
+    val argb: Int = color.toArgbCompat()
+)
+
+private data class DrawLine(
+    val x1: Float,
+    val y1: Float,
+    val x2: Float,
+    val y2: Float,
+    val paint: Paint,
+    val color: Color,
+    val argb: Int = color.toArgbCompat()
+)
 private data class PlaceholderBox(val slotId: Int, val x: Float, val y: Float, val width: Float, val height: Float, val active: Boolean)
 private data class SlotBox(val slotId: Int, val x: Float, val y: Float, val width: Float, val height: Float, val active: Boolean)
 private data class SlotCaret(val slotId: Int, val index: Int, val x: Float, val top: Float, val bottom: Float)
@@ -392,8 +501,12 @@ private class MathTypesetter(
     private val textColor: Color,
     private val accentColor: Color,
     private val numberColor: Color,
-    private val mathTypeface: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    private val mathTypeface: Typeface = Typeface.create("sans-serif", Typeface.NORMAL),
+    private val italicTypeface: Typeface = mathTypeface,
+    private val maxLeafChars: Int = Int.MAX_VALUE
 ) {
+    private val cachedPaints = HashMap<Int, Paint>()
+
     fun layout(node: MathNode, size: Float): MathLayout = box(node, size)
 
     private fun box(node: MathNode, size: Float, overrideColor: Color? = null): MathLayout = when (node) {
@@ -415,18 +528,25 @@ private class MathTypesetter(
         is MathNode.Slot -> slot(node, size)
     }
 
-    private fun text(node: MathNode.Text, size: Float, overrideColor: Color? = null): MathLayout {
+    private fun text(
+        node: MathNode.Text,
+        size: Float,
+        overrideColor: Color? = null,
+        italic: Boolean = false
+    ): MathLayout {
+        val renderValue = if (node.value.length <= maxLeafChars) node.value else node.value.take(maxLeafChars) + "…"
         val color = overrideColor ?: when {
-            node.value.any(Char::isDigit) && node.value.none(Char::isLetter) -> numberColor
-            node.value.firstOrNull()?.isLetter() == true && node.value.length > 1 -> accentColor
+            renderValue.any(Char::isDigit) && renderValue.none(Char::isLetter) -> numberColor
+            renderValue.firstOrNull()?.isLetter() == true && renderValue.length > 1 -> accentColor
             else -> textColor
         }
-        val paint = paint(size)
-        val width = paint.measureText(node.value).coerceAtLeast(if (node.value.isEmpty()) size * .18f else 0f)
+        val useItalic = italic || renderValue == "∂"
+        val paint = paint(size, italic = useItalic)
+        val width = paint.measureText(renderValue).coerceAtLeast(if (renderValue.isEmpty()) size * .18f else 0f)
         val metrics = paint.fontMetrics
         val height = metrics.descent - metrics.ascent
         val baseline = -metrics.ascent
-        return MathLayout(width, height, baseline, listOf(DrawText(node.value, 0f, baseline, paint, color)), emptyList())
+        return MathLayout(width, height, baseline, listOf(DrawText(renderValue, 0f, baseline, paint, color)), emptyList())
     }
 
     private fun placeholder(node: MathNode.Placeholder, size: Float): MathLayout {
@@ -575,6 +695,10 @@ private class MathTypesetter(
     private fun fraction(node: MathNode.Fraction, size: Float): MathLayout {
         val numerator = box(node.numerator, size * .82f)
         val denominator = box(node.denominator, size * .82f)
+        return fractionLayout(numerator, denominator, size)
+    }
+
+    private fun fractionLayout(numerator: MathLayout, denominator: MathLayout, size: Float): MathLayout {
         val pad = size * .16f
         val gap = size * .11f
         val width = max(numerator.width, denominator.width) + pad * 2
@@ -603,6 +727,10 @@ private class MathTypesetter(
         val base = box(node.base, size)
         val sup = node.superscript?.let { box(it, size * .64f) }
         val sub = node.subscript?.let { box(it, size * .64f) }
+        return scriptLayout(base, sup, sub, size)
+    }
+
+    private fun scriptLayout(base: MathLayout, sup: MathLayout?, sub: MathLayout?, size: Float): MathLayout {
         val scriptWidth = max(sup?.width ?: 0f, sub?.width ?: 0f)
         val top = sup?.height?.times(.72f) ?: 0f
         val baseY = top
@@ -641,8 +769,8 @@ private class MathTypesetter(
         val barEnd = radicandX + radicand.width + overhang
         val bottom = height - size * .04f
         val stroke = max(1.35f, size * .055f)
-        val radicalPaint = paint(stroke).apply { strokeWidth = stroke; strokeCap = Paint.Cap.ROUND }
-        val overbarPaint = paint(stroke).apply { strokeWidth = stroke; strokeCap = Paint.Cap.BUTT }
+        val radicalPaint = paint(stroke, Paint.Cap.ROUND).apply { strokeWidth = stroke }
+        val overbarPaint = paint(stroke, Paint.Cap.BUTT).apply { strokeWidth = stroke }
 
         val leadX = indexWidth + radicalWidth * .02f
         val notchX = indexWidth + radicalWidth * .24f
@@ -677,7 +805,7 @@ private class MathTypesetter(
         val differential = node.variable?.let { variable ->
             combine(
                 listOf(
-                    text(MathNode.Text("d", variable.start, variable.start), size * .84f),
+                    text(MathNode.Text("d", variable.start, variable.start), size * .84f, italic = true),
                     box(variable, size * .84f)
                 ),
                 size
@@ -707,17 +835,16 @@ private class MathTypesetter(
     }
 
     private fun derivative(node: MathNode.Derivative, size: Float): MathLayout {
-        val d = MathNode.Text("d")
-        val numerator: MathNode = node.order?.let {
-            MathNode.Script(d, superscript = it)
-        } ?: d
-        val denominatorBase: MathNode = node.variable?.let { variable ->
-            MathNode.Row(listOf(d, variable))
-        } ?: d
-        val denominator: MathNode = node.order?.let {
-            MathNode.Script(denominatorBase, superscript = it)
-        } ?: denominatorBase
-        val operator = fraction(MathNode.Fraction(numerator, denominator), size * .92f)
+        val fracSize = size * .92f
+        val dSize = fracSize * .82f
+        val dNum = text(MathNode.Text("d"), dSize, italic = true)
+        val supLayout = node.order?.let { box(it, dSize * .64f) }
+        val numerator = if (supLayout != null) scriptLayout(dNum, supLayout, null, dSize) else dNum
+        val dDen = text(MathNode.Text("d"), dSize, italic = true)
+        val varLayout = node.variable?.let { box(it, dSize) }
+        val denominatorBase = if (varLayout != null) combine(listOf(dDen, varLayout), dSize) else dDen
+        val denominator = if (supLayout != null) scriptLayout(denominatorBase, supLayout, null, dSize) else denominatorBase
+        val operator = fractionLayout(numerator, denominator, fracSize)
         val expression = horizontalPadding(box(node.expression, size), size * .18f, 0f)
         return combine(listOf(operator, expression), size)
     }
@@ -882,7 +1009,7 @@ private class MathTypesetter(
         val rightX = contentX + content.width + rightGap
         val totalWidth = rightX + rightWidth
         val stroke = max(1.35f, size * .055f)
-        val linePaint = paint(stroke).apply { strokeWidth = stroke; strokeCap = Paint.Cap.ROUND }
+        val linePaint = paint(stroke, Paint.Cap.ROUND).apply { strokeWidth = stroke }
         val lines = mutableListOf<DrawLine>()
         lines += delimiterLines(left, left = true, x = 0f, width = leftWidth, height = height, paint = linePaint)
         lines += shiftLines(content.lines, contentX, contentY)
@@ -1021,10 +1148,15 @@ private class MathTypesetter(
         return MathLayout(totalWidth, height, height / 2f + size * .25f, texts, lines, placeholders, slotBoxes, slotCarets)
     }
 
-    private fun paint(size: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = size
-        typeface = mathTypeface
-        strokeCap = Paint.Cap.SQUARE
+    private fun paint(size: Float, cap: Paint.Cap = Paint.Cap.SQUARE, italic: Boolean = false): Paint {
+        val key = (size * 10f).toInt() * 16 + cap.ordinal * 2 + (if (italic) 1 else 0)
+        return cachedPaints.getOrPut(key) {
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = size
+                typeface = if (italic) italicTypeface else mathTypeface
+                strokeCap = cap
+            }
+        }
     }
 
     private fun shiftLines(lines: List<DrawLine>, x: Float, y: Float) =

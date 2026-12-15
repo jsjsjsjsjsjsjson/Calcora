@@ -14,16 +14,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Calcora">
         <activity
-            android:name=".ScriptActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Calcora" />
-
-        <activity
-            android:name=".TerminalActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Calcora" />
-
-        <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:exported="true"

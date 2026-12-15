@@ -116,7 +116,7 @@ class NaturalMathFormatterTest {
 
         val multiplicationThenDivision = NaturalMath.parse("a×b/c")
         assertTrue(multiplicationThenDivision is MathNode.Fraction)
-        assertEquals("(a×b)/(c)", NaturalMathFormatter.format("a×b/c"))
+        assertEquals("(a·b)/(c)", NaturalMathFormatter.format("a×b/c"))
     }
 
     @Test

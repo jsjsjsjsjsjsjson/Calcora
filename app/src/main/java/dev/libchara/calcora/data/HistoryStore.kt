@@ -17,6 +17,7 @@ data class HistoryEntry(
     val numericLatex: String = "",
     val astJson: String = "",
     val numericAstJson: String = "",
+    val inputAstJson: String = "",
     val mode: EvalMode,
     val timestamp: Long,
     val isPlot: Boolean = false,
@@ -46,6 +47,7 @@ class HistoryStore(context: Context) {
                         numericLatex = item.optString("numericLatex"),
                         astJson = item.optString("astJson"),
                         numericAstJson = item.optString("numericAstJson"),
+                        inputAstJson = item.optString("inputAstJson"),
                         mode = EvalMode.fromName(item.optString("mode")),
                         timestamp = item.optLong("timestamp"),
                         isPlot = item.optBoolean("isPlot", false),
@@ -68,6 +70,7 @@ class HistoryStore(context: Context) {
             numericLatex = result.numericLatex,
             astJson = result.astJson,
             numericAstJson = result.numericAstJson,
+            inputAstJson = result.inputAstJson,
             mode = result.mode,
             timestamp = now,
             isPlot = result.isPlot,
@@ -102,6 +105,7 @@ class HistoryStore(context: Context) {
                     .put("numericLatex", item.numericLatex)
                     .put("astJson", item.astJson)
                     .put("numericAstJson", item.numericAstJson)
+                    .put("inputAstJson", item.inputAstJson)
                     .put("mode", item.mode.name)
                     .put("timestamp", item.timestamp)
                     .put("isPlot", item.isPlot)

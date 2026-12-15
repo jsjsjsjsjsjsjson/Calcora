@@ -45,8 +45,8 @@ sealed interface EditItem {
 
     data class Summation(
         val index: EditSlot = EditSlot(listOf(Sym("k"))),
-        val lower: EditSlot = EditSlot(listOf(Sym("1"))),
-        val upper: EditSlot = EditSlot(listOf(Sym("n"))),
+        val lower: EditSlot? = EditSlot(listOf(Sym("1"))),
+        val upper: EditSlot? = EditSlot(listOf(Sym("n"))),
         val expression: EditSlot = EditSlot(),
         val isProduct: Boolean = false
     ) : EditItem
@@ -237,13 +237,20 @@ class MathEditorState private constructor(
                         val v = child(c, item.variable)
                         MathNode.Integral(integrand = body, variable = v, lower = lo, upper = hi)
                     }
-                    is EditItem.Summation -> MathNode.Summation(
-                        index = child(0, item.index),
-                        lower = child(1, item.lower),
-                        upper = child(2, item.upper),
-                        expression = child(3, item.expression),
-                        isProduct = item.isProduct
-                    )
+                    is EditItem.Summation -> {
+                        var c = 0
+                        val idxNode = child(c++, item.index)
+                        val loNode = item.lower?.let { child(c++, it) }
+                        val hiNode = item.upper?.let { child(c++, it) }
+                        val bodyNode = child(c, item.expression)
+                        MathNode.Summation(
+                            index = idxNode,
+                            lower = loNode,
+                            upper = hiNode,
+                            expression = bodyNode,
+                            isProduct = item.isProduct
+                        )
+                    }
                     is EditItem.Derivative -> {
                         var c = 0
                         val ord = item.order?.let { child(c++, it) }
@@ -367,7 +374,7 @@ class MathEditorState private constructor(
             "÷", "/" -> return insertTemplate(MathTemplate.Fraction)
             "^" -> return insertTemplate(MathTemplate.Power)
             "_" -> return insertTemplate(MathTemplate.Subscript)
-            "×", "*" -> return insertItem(EditItem.Sym("×"))
+            "×", "·", "*" -> return insertItem(EditItem.Sym("·"))
             "−", "-" -> return insertItem(EditItem.Sym("−"))
             "(" -> return insertTemplate(MathTemplate.Parens)
             "[" -> return insertTemplate(MathTemplate.Brackets)
@@ -413,7 +420,7 @@ class MathEditorState private constructor(
             val cleanInner = innerRaw.replace("□", "")
             val innerItems = cleanInner.map { ch ->
                 when (ch) {
-                    '*' -> EditItem.Sym("×")
+                    '*' -> EditItem.Sym("·")
                     '-' -> EditItem.Sym("−")
                     else -> EditItem.Sym(ch.toString())
                 }
@@ -500,7 +507,12 @@ class MathEditorState private constructor(
                     val atomStart = precedingAtomStart(baseItems, insertAt)
                     if (atomStart != null) {
                         val rawBase = baseItems.subList(atomStart, insertAt)
-                        commitNode(EditItem.Script(base = wrapBaseIfNeeded(rawBase), superscript = two), childIndex = -1, replaceStart = atomStart)
+                        val single = rawBase.singleOrNull()
+                        if (single is EditItem.Script && single.superscript == null) {
+                            commitNode(single.copy(superscript = two), childIndex = -1, replaceStart = atomStart)
+                        } else {
+                            commitNode(EditItem.Script(base = wrapBaseIfNeeded(rawBase), superscript = two), childIndex = -1, replaceStart = atomStart)
+                        }
                     } else {
                         commitNode(EditItem.Script(base = EditSlot(), superscript = two), childIndex = 0)
                     }
@@ -870,7 +882,7 @@ class MathEditorState private constructor(
                 else 0
             }
             is EditItem.Integral -> if (item.lower != null && item.upper != null) (if (direction < 0) 1 else 0) else null
-            is EditItem.Summation -> if (direction < 0) 2 else 1
+            is EditItem.Summation -> if (item.lower != null && item.upper != null) (if (direction < 0) 2 else 1) else null
             else -> null
         } ?: return this
         val targetSlot = childSlotSpecs(item).getOrNull(entryChild)?.first ?: return this
@@ -913,11 +925,13 @@ class MathEditorState private constructor(
                 }
             } else null
         }
-        is EditItem.Summation -> when {
-            direction < 0 && (childIndex == 0 || childIndex == 1) -> 2
-            direction > 0 && childIndex == 2 -> 1
-            else -> null
-        }
+        is EditItem.Summation -> if (item.lower != null && item.upper != null) {
+            when {
+                direction < 0 && (childIndex == 0 || childIndex == 1) -> 2
+                direction > 0 && childIndex == 2 -> 1
+                else -> null
+            }
+        } else null
         is EditItem.Derivative -> if (item.order != null) {
             when {
                 direction > 0 && childIndex == 0 -> 1
@@ -1003,11 +1017,11 @@ class MathEditorState private constructor(
     private fun wrapBaseIfNeeded(items: List<EditItem>): EditSlot {
         val single = items.singleOrNull()
         if (single is EditItem.Delimited || single is EditItem.Root || single is EditItem.Overline ||
-            (single is EditItem.Sym && single.text.all(Char::isLetterOrDigit))
+            (single is EditItem.Sym && (single.text.all(Char::isLetterOrDigit) || single.text == "∞"))
         ) {
             return EditSlot(items)
         }
-        if (items.all { it is EditItem.Sym && (it.text[0].isLetterOrDigit() || it.text == ".") }) {
+        if (items.all { it is EditItem.Sym && (it.text[0].isLetterOrDigit() || it.text == "." || it.text == "_") }) {
             return EditSlot(items)
         }
         return EditSlot(listOf(EditItem.Delimited("(", EditSlot(items), ")")))
@@ -1088,12 +1102,12 @@ private fun childSlotSpecs(item: EditItem): List<Pair<EditSlot, Boolean>> = when
         add(item.integrand to true)
         add(item.variable to true)
     }
-    is EditItem.Summation -> listOf(
-        item.index to true,
-        item.lower to true,
-        item.upper to true,
-        item.expression to true
-    )
+    is EditItem.Summation -> buildList {
+        add(item.index to true)
+        item.lower?.let { add(it to true) }
+        item.upper?.let { add(it to true) }
+        add(item.expression to true)
+    }
     is EditItem.Derivative -> buildList {
         item.order?.let { add(it to false) }
         add(item.variable to true)
@@ -1139,12 +1153,15 @@ private fun replaceChildSlot(item: EditItem, childIndex: Int, newSlot: EditSlot)
             else -> item
         }
     }
-    is EditItem.Summation -> when (childIndex) {
-        0 -> item.copy(index = newSlot)
-        1 -> item.copy(lower = newSlot)
-        2 -> item.copy(upper = newSlot)
-        3 -> item.copy(expression = newSlot)
-        else -> item
+    is EditItem.Summation -> {
+        val hasBounds = item.lower != null && item.upper != null
+        when {
+            childIndex == 0 -> item.copy(index = newSlot)
+            hasBounds && childIndex == 1 -> item.copy(lower = newSlot)
+            hasBounds && childIndex == 2 -> item.copy(upper = newSlot)
+            (hasBounds && childIndex == 3) || (!hasBounds && childIndex == 1) -> item.copy(expression = newSlot)
+            else -> item
+        }
     }
     is EditItem.Derivative -> {
         val hasOrd = item.order != null
@@ -1229,7 +1246,7 @@ private fun slotToXcas(slot: EditSlot, forEngine: Boolean): String {
         val curr = slot.items[i]
         val currStr = parts[i]
         if (i > 0 && needsImplicitMultiply(slot.items, i, forEngine)) {
-            out.append(if (forEngine) "*" else "×")
+            out.append(if (forEngine) "*" else "·")
         }
         out.append(currStr)
     }
@@ -1363,7 +1380,15 @@ private fun itemToXcas(item: EditItem, forEngine: Boolean): String = when (item)
     }
     is EditItem.Summation -> {
         val fn = if (item.isProduct) "product" else "sum"
-        "$fn(${slotToXcas(item.expression, forEngine)},${slotToXcas(item.index, forEngine)},${slotToXcas(item.lower, forEngine)},${slotToXcas(item.upper, forEngine)})"
+        val body = slotToXcas(item.expression, forEngine)
+        val idx = slotToXcas(item.index, forEngine)
+        if (item.lower != null && item.upper != null && (!item.lower.isEmpty || !item.upper.isEmpty)) {
+            "$fn($body,$idx,${slotToXcas(item.lower, forEngine)},${slotToXcas(item.upper, forEngine)})"
+        } else if (idx.isNotEmpty()) {
+            "$fn($body,$idx)"
+        } else {
+            "$fn($body)"
+        }
     }
     is EditItem.Derivative -> {
         val body = slotToXcas(item.expression, forEngine)
@@ -1407,11 +1432,11 @@ fun fromMathNodeToItems(node: MathNode): List<EditItem> = when (node) {
             t.isEmpty() -> emptyList()
             t in setOf("≔", "→", "≤", "≥", "≠", "…") -> listOf(EditItem.Sym(t))
             t == "," -> listOf(EditItem.Sym(","))
-            t == "*" || t == "·" -> listOf(EditItem.Sym("×"))
+            t == "*" || t == "·" || t == "×" -> listOf(EditItem.Sym("·"))
             t == "-" -> listOf(EditItem.Sym("−"))
             else -> t.map { ch ->
                 when (ch) {
-                    '*', '·' -> EditItem.Sym("×")
+                    '*', '·', '×' -> EditItem.Sym("·")
                     '-' -> EditItem.Sym("−")
                     '\u2009' -> null
                     else -> EditItem.Sym(ch.toString())
@@ -1430,26 +1455,29 @@ fun fromMathNodeToItems(node: MathNode): List<EditItem> = when (node) {
         EditItem.Script(
             base = EditSlot(fromMathNodeToItems(node.base)),
             superscript = node.superscript?.let { EditSlot(unwrapOuterParens(fromMathNodeToItems(it))) },
-            subscript = node.subscript?.let { EditSlot(fromMathNodeToItems(it)) }
+            subscript = node.subscript?.let { EditSlot(unwrapOuterParens(fromMathNodeToItems(it))) }
         )
     )
     is MathNode.Root -> listOf(
         EditItem.Root(
-            radicand = EditSlot(fromMathNodeToItems(node.radicand)),
-            index = node.index?.let { EditSlot(fromMathNodeToItems(it)) }
+            radicand = EditSlot(unwrapOuterParens(fromMathNodeToItems(node.radicand))),
+            index = node.index?.let { EditSlot(unwrapOuterParens(fromMathNodeToItems(it))) }
         )
     )
     is MathNode.Delimited -> listOf(
         EditItem.Delimited(
             left = node.left,
-            content = EditSlot(fromMathNodeToItems(node.content)),
+            content = EditSlot(
+                if (node.left in setOf("∣", "⌊", "⌈")) unwrapOuterParens(fromMathNodeToItems(node.content))
+                else fromMathNodeToItems(node.content)
+            ),
             right = node.right
         )
     )
     is MathNode.Integral -> listOf(
         EditItem.Integral(
-            lower = node.lower?.let { EditSlot(fromMathNodeToItems(it)) },
-            upper = node.upper?.let { EditSlot(fromMathNodeToItems(it)) },
+            lower = node.lower?.let { EditSlot(unwrapOuterParens(fromMathNodeToItems(it))) },
+            upper = node.upper?.let { EditSlot(unwrapOuterParens(fromMathNodeToItems(it))) },
             integrand = EditSlot(node.integrand?.let(::fromMathNodeToItems).orEmpty()),
             variable = EditSlot(node.variable?.let(::fromMathNodeToItems) ?: listOf(EditItem.Sym("x")))
         )
@@ -1457,15 +1485,15 @@ fun fromMathNodeToItems(node: MathNode): List<EditItem> = when (node) {
     is MathNode.Summation -> listOf(
         EditItem.Summation(
             index = EditSlot(node.index?.let(::fromMathNodeToItems) ?: listOf(EditItem.Sym("k"))),
-            lower = EditSlot(node.lower?.let(::fromMathNodeToItems) ?: listOf(EditItem.Sym("1"))),
-            upper = EditSlot(node.upper?.let(::fromMathNodeToItems) ?: listOf(EditItem.Sym("n"))),
+            lower = node.lower?.let { EditSlot(unwrapOuterParens(fromMathNodeToItems(it))) },
+            upper = node.upper?.let { EditSlot(unwrapOuterParens(fromMathNodeToItems(it))) },
             expression = EditSlot(node.expression?.let(::fromMathNodeToItems).orEmpty()),
             isProduct = node.isProduct
         )
     )
     is MathNode.Derivative -> listOf(
         EditItem.Derivative(
-            order = node.order?.let { EditSlot(fromMathNodeToItems(it)) },
+            order = node.order?.let { EditSlot(unwrapOuterParens(fromMathNodeToItems(it))) },
             variable = EditSlot(node.variable?.let(::fromMathNodeToItems) ?: listOf(EditItem.Sym("x"))),
             expression = EditSlot(fromMathNodeToItems(node.expression))
         )
@@ -1473,8 +1501,8 @@ fun fromMathNodeToItems(node: MathNode): List<EditItem> = when (node) {
     is MathNode.Limit -> listOf(
         EditItem.Limit(
             variable = EditSlot(node.variable?.let(::fromMathNodeToItems) ?: listOf(EditItem.Sym("x"))),
-            point = EditSlot(node.point?.let(::fromMathNodeToItems) ?: listOf(EditItem.Sym("0"))),
-            direction = node.direction?.let { EditSlot(fromMathNodeToItems(it)) },
+            point = EditSlot(node.point?.let { unwrapOuterParens(fromMathNodeToItems(it)) } ?: listOf(EditItem.Sym("0"))),
+            direction = node.direction?.let { EditSlot(unwrapOuterParens(fromMathNodeToItems(it))) },
             expression = EditSlot(fromMathNodeToItems(node.expression))
         )
     )
@@ -1485,11 +1513,11 @@ fun fromMathNodeToItems(node: MathNode): List<EditItem> = when (node) {
     )
     is MathNode.Binom -> listOf(
         EditItem.Binom(
-            top = EditSlot(fromMathNodeToItems(node.top)),
-            bottom = EditSlot(fromMathNodeToItems(node.bottom))
+            top = EditSlot(unwrapOuterParens(fromMathNodeToItems(node.top))),
+            bottom = EditSlot(unwrapOuterParens(fromMathNodeToItems(node.bottom)))
         )
     )
-    is MathNode.Overline -> listOf(EditItem.Overline(EditSlot(fromMathNodeToItems(node.content))))
+    is MathNode.Overline -> listOf(EditItem.Overline(EditSlot(unwrapOuterParens(fromMathNodeToItems(node.content)))))
     is MathNode.Piecewise -> {
         val args = node.cases.flatMapIndexed { idx, c ->
             val prefix = if (idx > 0) listOf(EditItem.Sym(",")) else emptyList()
@@ -1508,4 +1536,70 @@ private fun unwrapOuterParens(items: List<EditItem>): List<EditItem> {
     return if (single is EditItem.Delimited && single.left == "(" && single.right == ")") {
         single.content.items
     } else items
+}
+
+data class ImeTextDelta(
+    val deleted: Int,
+    val inserted: String,
+    val arrowMove: Int = 0
+)
+
+/**
+ * Computes minimal edit delta between consecutive sticky IME buffer snapshots
+ * bounded by `' '` sentinels on both ends (`"  "` when empty).
+ */
+fun computeImeTextDelta(
+    oldText: String,
+    oldSelStart: Int,
+    oldSelEnd: Int,
+    newText: String,
+    newSelStart: Int,
+    newSelEnd: Int,
+    isComposing: Boolean
+): ImeTextDelta {
+    if (oldText == newText) {
+        if (!isComposing && oldSelStart == oldSelEnd && newSelStart == newSelEnd) {
+            if (newSelStart < oldSelStart) return ImeTextDelta(0, "", arrowMove = -1)
+            if (newSelStart > oldSelStart) return ImeTextDelta(0, "", arrowMove = 1)
+        }
+        return ImeTextDelta(0, "", 0)
+    }
+
+    val os = minOf(oldSelStart, oldSelEnd).coerceIn(0, oldText.length)
+    val oe = maxOf(oldSelStart, oldSelEnd).coerceIn(os, oldText.length)
+    val newMin = minOf(newSelStart, newSelEnd).coerceIn(0, newText.length)
+
+    val maxPrefix = minOf(os, newMin)
+    var prefix = 0
+    while (prefix < maxPrefix && oldText[prefix] == newText[prefix]) {
+        prefix++
+    }
+
+    var suffix = 0
+    val maxSuffix = minOf(oldText.length - oe, newText.length - prefix)
+    while (suffix < maxSuffix && oldText[oldText.length - 1 - suffix] == newText[newText.length - 1 - suffix]) {
+        suffix++
+    }
+
+    var deleted = (oe - prefix).coerceAtLeast(0)
+    if (prefix == 0 && oe > 1 && oldText.isNotEmpty() && oldText[0] == ' ') {
+        // Left sentinel ' ' at index 0 is not part of MathEditorState when buffer already had content.
+        deleted = (deleted - 1).coerceAtLeast(0)
+    }
+    val insertEnd = (newText.length - suffix).coerceAtLeast(prefix)
+    val inserted = newText.substring(prefix, insertEnd).replace("\n", "")
+    return ImeTextDelta(deleted = deleted, inserted = inserted)
+}
+
+fun MathEditorState.applyImeDelta(delta: ImeTextDelta): MathEditorState {
+    if (delta.arrowMove < 0) return moveLeft()
+    if (delta.arrowMove > 0) return moveRight()
+    var next = this
+    repeat(delta.deleted) {
+        next = next.backspace()
+    }
+    if (delta.inserted.isNotEmpty()) {
+        next = next.insertText(delta.inserted)
+    }
+    return next
 }

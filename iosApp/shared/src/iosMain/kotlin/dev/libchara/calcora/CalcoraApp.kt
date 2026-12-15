@@ -1,7 +1,7 @@
 package dev.libchara.calcora
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,7 +31,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
@@ -49,24 +48,24 @@ import dev.libchara.calcora.data.AppLanguage
 import dev.libchara.calcora.data.HistoryEntry
 import dev.libchara.calcora.data.HistoryStore
 import dev.libchara.calcora.data.ReleaseInfo
+import dev.libchara.calcora.data.SessionStore
 import dev.libchara.calcora.data.SettingsStore
 import dev.libchara.calcora.data.ThemeMode
 import dev.libchara.calcora.data.UpdateCheckResult
 import dev.libchara.calcora.data.UpdateChecker
-import dev.libchara.calcora.engine.CalcResult
 import dev.libchara.calcora.engine.EvalMode
 import dev.libchara.calcora.engine.GiacEngine
-import dev.libchara.calcora.engine.MathEditorState
-import dev.libchara.calcora.ui.CasTerminalScreen
+import dev.libchara.calcora.ui.CalculatorTabRoute
 import dev.libchara.calcora.ui.HelpScreen
-import dev.libchara.calcora.ui.HistoryLine
 import dev.libchara.calcora.ui.HistoryScreen
-import dev.libchara.calcora.ui.MainCalculatorScreen
 import dev.libchara.calcora.ui.PlotOverlay
-import dev.libchara.calcora.ui.ScriptEditorScreen
 import dev.libchara.calcora.ui.SettingsScreen
+import dev.libchara.calcora.ui.WorkbenchOverlays
+import dev.libchara.calcora.ui.rememberWorkbenchController
 import dev.libchara.calcora.ui.theme.CalcoraTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.StringResource
 import platform.Foundation.NSLocale
 import platform.Foundation.NSUserDefaults
@@ -81,29 +80,34 @@ private enum class Destination(val label: StringResource, val symbol: String) {
     History(R.string.tab_hist, "☰"), Settings(R.string.tab_set, "⚙")
 }
 
-private enum class FullScreen { Terminal, Script }
-
 @Composable
 fun CalcoraApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settingsStore = remember { SettingsStore(context) }
     val historyStore = remember { HistoryStore(context) }
+    val sessionStore = remember { SessionStore(context) }
     var settings by remember { mutableStateOf(settingsStore.load()) }
-    var history by remember { mutableStateOf(historyStore.load()) }
+    var history by remember { mutableStateOf<List<HistoryEntry>>(emptyList()) }
     var destination by remember { mutableStateOf(Destination.Calculator) }
-    var fullScreen by remember { mutableStateOf<FullScreen?>(null) }
     var restoreRequest by remember { mutableStateOf<HistoryEntry?>(null) }
     var plotData by remember { mutableStateOf<String?>(null) }
     var helpFunction by remember { mutableStateOf<String?>(null) }
     var localeKey by remember { mutableStateOf(0) }
-    var calcState by remember { mutableStateOf(MathEditorState()) }
-    var result by remember { mutableStateOf<CalcResult?>(null) }
-    var mode by remember { mutableStateOf(settings.defaultEvalMode) }
+    val workbench = rememberWorkbenchController(sessionStore, settings.defaultEvalMode)
+    val defaultSessionTitle = stringResource(R.string.session_default_name)
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateDialog by remember { mutableStateOf<ReleaseInfo?>(null) }
-    val calculatorHistory = remember { mutableStateListOf<HistoryLine>() }
+
+    fun resolvedLangCode(lang: AppLanguage): Int {
+        val systemChinese = NSLocale.currentLocale.languageCode == "zh"
+        return when (lang) {
+            AppLanguage.Chinese -> 8
+            AppLanguage.English -> 2
+            AppLanguage.System -> if (systemChinese) 8 else 2
+        }
+    }
 
     fun checkForUpdates(showDialog: Boolean = false) {
         if (checkingUpdate) return
@@ -116,16 +120,22 @@ fun CalcoraApp() {
     }
 
     LaunchedEffect(Unit) {
-        GiacEngine.initialize(context)
+        val langCode = resolvedLangCode(settings.language)
+        workbench.initialize(
+            initEngine = {
+                GiacEngine.initialize(context)
+                withContext(Dispatchers.Default) { GiacEngine.setLanguage(langCode) }
+            },
+            defaultTitle = defaultSessionTitle,
+            defaultMode = settings.defaultEvalMode,
+            languageCode = langCode
+        )
+        history = withContext(Dispatchers.Default) { historyStore.load() }
         checkForUpdates(showDialog = true)
     }
     LaunchedEffect(settings.language) {
-        val systemChinese = NSLocale.currentLocale.languageCode == "zh"
-        GiacEngine.setLanguage(when (settings.language) {
-            AppLanguage.Chinese -> 8
-            AppLanguage.English -> 2
-            AppLanguage.System -> if (systemChinese) 8 else 2
-        })
+        val code = resolvedLangCode(settings.language)
+        withContext(Dispatchers.Default) { GiacEngine.setLanguage(code) }
     }
 
     val darkTheme = when (settings.themeMode) {
@@ -148,21 +158,22 @@ fun CalcoraApp() {
                         targetState = destination,
                         transitionSpec = {
                             val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                            (slideInHorizontally(tween(400, easing = CubicBezierEasing(0f, 0f, .2f, 1f))) { direction * it } + fadeIn(tween(400)))
-                                .togetherWith(slideOutHorizontally(tween(400)) { -direction * it } + fadeOut(tween(200)))
+                            (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { direction * it / 4 } + fadeIn(tween(180)))
+                                .togetherWith(slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -direction * it / 4 } + fadeOut(tween(140)))
                         }, label = "navigation"
                     ) { page ->
                         when (page) {
-                            Destination.Calculator -> MainCalculatorScreen(
-                                contentPadding = padding, calcState = calcState, calcResult = result,
-                                calcMode = mode, calcHistory = calculatorHistory,
-                                onStateChange = { calcState = it }, onResultChange = { result = it },
-                                onModeChange = { mode = it }, restoreExpression = restoreRequest?.expression,
+                            Destination.Calculator -> CalculatorTabRoute(
+                                contentPadding = padding,
+                                workbench = workbench,
+                                restoreExpression = restoreRequest?.expression,
+                                restoreAstJson = restoreRequest?.inputAstJson,
                                 onRestoreConsumed = { restoreRequest = null },
-                                onResult = { history = historyStore.add(it, settings.historyLimit) },
+                                onResult = {
+                                    history = historyStore.add(it, settings.historyLimit)
+                                    workbench.onEvaluationCompleted()
+                                },
                                 onPlotRequest = { plotData = it },
-                                onNavigateTerminal = { fullScreen = FullScreen.Terminal },
-                                onNavigateScript = { fullScreen = FullScreen.Script },
                                 autocompleteEnabled = settings.autocompleteEnabled,
                                 syntaxHighlighting = settings.syntaxHighlighting,
                                 onNavigateHelp = { helpFunction = it; destination = Destination.Help }
@@ -199,7 +210,7 @@ fun CalcoraApp() {
                                     }
                                 },
                                 onClearHistory = { historyStore.clear(); history = emptyList() },
-                                onResetSession = GiacEngine::resetSession,
+                                onResetSession = { workbench.clearAllVariablesAsync() },
                                 updateResult = updateResult, checkingUpdate = checkingUpdate,
                                 onCheckUpdate = { checkForUpdates() }
                             )
@@ -208,11 +219,11 @@ fun CalcoraApp() {
                 }
 
                 PlotOverlay(plotData.orEmpty(), plotData != null, onDismiss = { plotData = null })
-                when (fullScreen) {
-                    FullScreen.Terminal -> CasTerminalScreen(onClose = { fullScreen = null })
-                    FullScreen.Script -> ScriptEditorScreen(onClose = { fullScreen = null })
-                    null -> Unit
-                }
+                WorkbenchOverlays(
+                    workbench = workbench,
+                    defaultMode = settings.defaultEvalMode,
+                    syntaxHighlighting = settings.syntaxHighlighting
+                )
             }
 
             updateDialog?.let { release ->

@@ -201,4 +201,72 @@ class MathEditorDocumentTest {
             .insertText("y")
         assertEquals("2*x+3*(y)", implicitProduct.toGiac())
     }
+
+    @Test
+    fun indefiniteSummationRendersAsSigmaWithoutFabricatingBounds() {
+        val node = NaturalMath.parse("sum(1/(x*(x+1)),x)")
+        assertTrue(node is MathNode.Summation && node.lower == null && node.upper == null)
+        val editor = MathEditorState.fromMathNode(node)
+        val renderRoot = editor.toRenderTree().first
+        val renderedSum = (renderRoot as MathNode.Slot).content as MathNode.Summation
+        assertNull(renderedSum.lower)
+        assertNull(renderedSum.upper)
+        assertTrue(renderedSum.expression is MathNode.Slot)
+        assertEquals("sum((1/(x*(x+1))),x)", editor.toGiac())
+    }
+
+    @Test
+    fun stickyImeBufferComputesExactDeltasWithoutDroppingKeys() {
+        var doc = MathEditorState()
+
+        // Burst typing inside sticky sentinel buffer without resetting between characters
+        val d1 = computeImeTextDelta("  ", 1, 1, " s ", 2, 2, isComposing = true)
+        assertEquals(ImeTextDelta(0, "s"), d1)
+        doc = doc.applyImeDelta(d1)
+
+        val d2 = computeImeTextDelta(" s ", 2, 2, " sin ", 4, 4, isComposing = true)
+        assertEquals(ImeTextDelta(0, "in"), d2)
+        doc = doc.applyImeDelta(d2)
+
+        // Composing replacement (e.g. typo fixed by IME)
+        val d3 = computeImeTextDelta(" sin ", 4, 4, " si ", 3, 3, isComposing = true)
+        assertEquals(ImeTextDelta(1, ""), d3)
+        doc = doc.applyImeDelta(d3)
+
+        val d4 = computeImeTextDelta(" si ", 3, 3, " sin(x) ", 7, 7, isComposing = false)
+        assertEquals(ImeTextDelta(0, "n(x)"), d4)
+        doc = doc.applyImeDelta(d4)
+        assertEquals("sin(x)", doc.toGiac())
+
+        // Space typed after token must not collide with sentinel spaces
+        val dSpace = computeImeTextDelta(" 15 ", 3, 3, " 15  ", 4, 4, isComposing = false)
+        assertEquals(ImeTextDelta(0, " "), dSpace)
+
+        // Backspace at left sentinel deletes from MathEditorState
+        val dEmptyBs = computeImeTextDelta("  ", 1, 1, " ", 0, 0, isComposing = false)
+        assertEquals(ImeTextDelta(1, ""), dEmptyBs)
+
+        // IME cursor swipe emits arrow navigation
+        val dArrowLeft = computeImeTextDelta("  ", 1, 1, "  ", 0, 0, isComposing = false)
+        assertEquals(ImeTextDelta(0, "", arrowMove = -1), dArrowLeft)
+        val dArrowRight = computeImeTextDelta("  ", 1, 1, "  ", 2, 2, isComposing = false)
+        assertEquals(ImeTextDelta(0, "", arrowMove = 1), dArrowRight)
+    }
+
+    @Test
+    fun subscriptedSymbolSquaredAndStructuralSlotsDoNotGainExtraParens() {
+        val subSq = MathEditorState()
+            .insertText("a")
+            .insertTemplate(MathTemplate.Subscript)
+            .insertText("1")
+            .moveRight()
+            .insertTemplate(MathTemplate.Square)
+        val script = subSq.root.items.single() as EditItem.Script
+        assertEquals("a", (script.base.items.single() as EditItem.Sym).text)
+        assertEquals("a_1^(2)", subSq.toGiac())
+
+        val sqrtNode = NaturalMath.parse("sqrt((x+1))")
+        val restoredSqrt = MathEditorState.fromMathNode(sqrtNode)
+        assertEquals("sqrt(x+1)", restoredSqrt.toGiac())
+    }
 }

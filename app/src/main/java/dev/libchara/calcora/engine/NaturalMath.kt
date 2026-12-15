@@ -587,6 +587,22 @@ private class XcasParser(private val source: String) {
                     end = arguments.end
                 )
             }
+            val firstIsBracketList = values[0] is MathNode.Matrix ||
+                (values[0] as? MathNode.Delimited)?.left == "["
+            val secondIsVar = (values[1] as? MathNode.Text)?.value?.let {
+                it.isNotEmpty() && it.first().isLetter()
+            } == true
+            if (!firstIsBracketList && secondIsVar) {
+                return MathNode.Summation(
+                    expression = values[0],
+                    index = values[1],
+                    lower = null,
+                    upper = null,
+                    isProduct = isProduct,
+                    start = start,
+                    end = arguments.end
+                )
+            }
         }
         return row(listOf(fnNode, arguments), start, arguments.end)
     }
@@ -894,7 +910,7 @@ private class LatexParser(private val source: String) {
             "left" -> parseLeftRight(start)
             "right", "displaystyle", "limits", "nolimits" -> null
             "operatorname", "mathrm", "mathbf", "mathit", "text", "mbox" -> parseGroupOrAtom()
-            "cdot", "times" -> MathNode.Text("×", start, position)
+            "cdot", "times" -> MathNode.Text("·", start, position)
             "div" -> MathNode.Text("÷", start, position)
             "le", "leq" -> MathNode.Text("≤", start, position)
             "ge", "geq" -> MathNode.Text("≥", start, position)
@@ -1048,7 +1064,7 @@ private fun commandDisplay(value: String): String = when (value.lowercase()) {
 }
 
 private fun displayOperator(value: String): String = when (value) {
-    "*", "·" -> "×"
+    "*", "×", "·" -> "·"
     "-" -> "−"
     "<=" -> "≤"; ">=" -> "≥"; "!=" -> "≠"; "==" -> "="
     ":=" -> "≔"; "->" -> "→"; ".." -> "…"

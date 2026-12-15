@@ -1,5 +1,7 @@
 package dev.libchara.calcora.engine
 
+import dev.libchara.calcora.data.DataExportCodec
+import dev.libchara.calcora.data.ExportedVarData
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -113,6 +115,47 @@ object GiacEngine {
     fun plotSample(expr: String, varName: String = "x", xmin: Double = -10.0, xmax: Double = 10.0, samples: Int = 500): List<Pair<Double, Double>> =
         plotSampleNullable(expr, varName, xmin, xmax, samples).mapNotNull { (x, y) -> y?.let { x to it } }
 
+    fun inspectVariables(): List<VarInfo> {
+        if (!init()) return emptyList()
+        return WorkspaceEngineJson.parseVariables(nativeInspectVariables())
+    }
+
+    fun setVariable(name: String, expr: String): EngineOpResult {
+        if (!init()) return EngineOpResult(ok = false, error = "Native backend failed to load")
+        val normalized = ExpressionFormatter.toEngineInput(expr)
+        return WorkspaceEngineJson.parseOpResult(nativeSetVariable(name.trim(), normalized))
+    }
+
+    fun setVariableData(
+        name: String,
+        values: DoubleArray,
+        rows: Int,
+        cols: Int,
+        isMatrix: Boolean
+    ): EngineOpResult {
+        if (!init()) return EngineOpResult(ok = false, error = "Native backend failed to load")
+        return WorkspaceEngineJson.parseOpResult(
+            nativeSetVarData(name.trim(), values, rows, cols, isMatrix)
+        )
+    }
+
+    fun purgeVariable(name: String): EngineOpResult {
+        if (!init()) return EngineOpResult(ok = false, error = "Native backend failed to load")
+        return WorkspaceEngineJson.parseOpResult(nativePurgeVariable(name.trim()))
+    }
+
+    fun exportSessionArchive(): String = if (init()) nativeExportSession() else ""
+
+    fun restoreSessionArchive(archive: String): EngineOpResult {
+        if (!init()) return EngineOpResult(ok = false, error = "Native backend failed to load")
+        return WorkspaceEngineJson.parseOpResult(nativeRestoreSession(archive))
+    }
+
+    fun exportVariableData(name: String): ExportedVarData {
+        if (!init()) return ExportedVarData(false, emptyList(), "Native backend failed to load")
+        return DataExportCodec.parseExportedVarDataJson(nativeExportVarData(name.trim()))
+    }
+
     fun plotSampleNullable(
         expr: String,
         varName: String = "x",
@@ -169,14 +212,29 @@ object GiacEngine {
     private external fun nativeHelp(command: String): String
 
     fun setLanguage(code: Int) {
-        if (init()) nativeSetLanguage(code)
-        val lang = when (code) { 8 -> 8; else -> 2 }
+        val lang = if (code == 8) 8 else 2
         HelpParser.reloadForLanguage(lang)
-        appContext?.let { ctx ->
-            try { ctx.assets.open("aide_cas").use { HelpParser.loadFromStream(it) } } catch (_: Exception) {}
+        if (init()) {
+            nativeSetLanguage(code)
+            appContext?.let { ctx ->
+                try { ctx.assets.open("aide_cas").use { HelpParser.loadFromStream(it) } } catch (_: Exception) {}
+            }
         }
     }
 
     private external fun nativeSetLanguage(code: Int)
     private external fun nativeSetHelpDir(path: String)
+    private external fun nativeInspectVariables(): String
+    private external fun nativeSetVariable(name: String, expr: String): String
+    private external fun nativePurgeVariable(name: String): String
+    private external fun nativeExportSession(): String
+    private external fun nativeRestoreSession(archive: String): String
+    private external fun nativeExportVarData(name: String): String
+    private external fun nativeSetVarData(
+        name: String,
+        values: DoubleArray,
+        rows: Int,
+        cols: Int,
+        isMatrix: Boolean
+    ): String
 }

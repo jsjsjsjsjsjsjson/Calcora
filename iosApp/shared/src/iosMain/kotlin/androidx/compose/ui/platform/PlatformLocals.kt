@@ -14,8 +14,12 @@ import platform.UIKit.UIImpactFeedbackGenerator
 import platform.UIKit.UIImpactFeedbackStyle
 
 class IOSResources {
-    fun getFont(@Suppress("UNUSED_PARAMETER") resource: Int): Typeface =
-        Typeface.create("Menlo", Typeface.NORMAL)
+    fun getFont(resource: Int): Typeface =
+        if (resource == dev.libchara.calcora.R.font.ibm_plex_mono_italic) {
+            Typeface.create("Menlo", Typeface.ITALIC)
+        } else {
+            Typeface.create("Menlo", Typeface.NORMAL)
+        }
 }
 
 class IOSContext internal constructor() {

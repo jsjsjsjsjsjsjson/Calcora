@@ -2,17 +2,28 @@
 
 package dev.libchara.calcora.engine
 
+import dev.libchara.calcora.data.DataExportCodec
+import dev.libchara.calcora.data.ExportedVarData
 import dev.libchara.calcora.generated.resources.Res
 import dev.libchara.calcora.native.calcora_engine_evaluate
+import dev.libchara.calcora.native.calcora_engine_export_session
+import dev.libchara.calcora.native.calcora_engine_export_var_data
 import dev.libchara.calcora.native.calcora_engine_help
 import dev.libchara.calcora.native.calcora_engine_init
+import dev.libchara.calcora.native.calcora_engine_inspect_variables
 import dev.libchara.calcora.native.calcora_engine_interrupt
 import dev.libchara.calcora.native.calcora_engine_parse_ast
 import dev.libchara.calcora.native.calcora_engine_plot_sample
+import dev.libchara.calcora.native.calcora_engine_purge_variable
 import dev.libchara.calcora.native.calcora_engine_reset
+import dev.libchara.calcora.native.calcora_engine_restore_session
 import dev.libchara.calcora.native.calcora_engine_set_language
+import dev.libchara.calcora.native.calcora_engine_set_var_data
+import dev.libchara.calcora.native.calcora_engine_set_variable
 import dev.libchara.calcora.native.calcora_engine_version
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.toKString
+import kotlinx.cinterop.usePinned
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -55,6 +66,59 @@ object GiacEngine {
     fun resetSession() { if (init()) calcora_engine_reset() }
     fun interrupt() { if (init()) calcora_engine_interrupt() }
     fun version(): String = if (init()) calcora_engine_version()?.toKString().orEmpty() else "native unavailable"
+
+    fun inspectVariables(): List<VarInfo> {
+        if (!init()) return emptyList()
+        return WorkspaceEngineJson.parseVariables(calcora_engine_inspect_variables()?.toKString().orEmpty())
+    }
+
+    fun setVariable(name: String, expr: String): EngineOpResult {
+        if (!init()) return EngineOpResult(ok = false, error = "Native backend failed to load")
+        val normalized = ExpressionFormatter.toEngineInput(expr)
+        val raw = calcora_engine_set_variable(name.trim(), normalized)?.toKString().orEmpty()
+        return WorkspaceEngineJson.parseOpResult(raw)
+    }
+
+    fun setVariableData(
+        name: String,
+        values: DoubleArray,
+        rows: Int,
+        cols: Int,
+        isMatrix: Boolean
+    ): EngineOpResult {
+        if (!init()) return EngineOpResult(ok = false, error = "Native backend failed to load")
+        if (values.isEmpty()) return EngineOpResult(ok = false, error = "Empty data array")
+        val raw = values.usePinned { pinned ->
+            calcora_engine_set_var_data(
+                name.trim(),
+                pinned.addressOf(0),
+                rows,
+                cols,
+                if (isMatrix) 1 else 0
+            )?.toKString().orEmpty()
+        }
+        return WorkspaceEngineJson.parseOpResult(raw)
+    }
+
+    fun purgeVariable(name: String): EngineOpResult {
+        if (!init()) return EngineOpResult(ok = false, error = "Native backend failed to load")
+        val raw = calcora_engine_purge_variable(name.trim())?.toKString().orEmpty()
+        return WorkspaceEngineJson.parseOpResult(raw)
+    }
+
+    fun exportSessionArchive(): String = if (init()) calcora_engine_export_session()?.toKString().orEmpty() else ""
+
+    fun restoreSessionArchive(archive: String): EngineOpResult {
+        if (!init()) return EngineOpResult(ok = false, error = "Native backend failed to load")
+        val raw = calcora_engine_restore_session(archive)?.toKString().orEmpty()
+        return WorkspaceEngineJson.parseOpResult(raw)
+    }
+
+    fun exportVariableData(name: String): ExportedVarData {
+        if (!init()) return ExportedVarData(false, emptyList(), "Native backend failed to load")
+        val raw = calcora_engine_export_var_data(name.trim())?.toKString().orEmpty()
+        return DataExportCodec.parseExportedVarDataJson(raw)
+    }
 
     fun help(command: String): String {
         if (!init()) return ""
@@ -99,8 +163,8 @@ object GiacEngine {
     }
 
     fun setLanguage(code: Int) {
-        if (init()) calcora_engine_set_language(code)
         HelpParser.reloadForLanguage(if (code == 8) 8 else 2)
+        if (init()) calcora_engine_set_language(code)
     }
 
     private fun parseResult(input: String, mode: EvalMode, raw: String): CalcResult = runCatching {

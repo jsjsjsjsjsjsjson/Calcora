@@ -27,6 +27,19 @@ void calcora_engine_interrupt(void);
 void calcora_engine_set_language(int code);
 void calcora_engine_set_help_dir(const char *path);
 const char *calcora_engine_version(void);
+const char *calcora_engine_inspect_variables(void);
+const char *calcora_engine_set_variable(const char *name, const char *expr);
+const char *calcora_engine_purge_variable(const char *name);
+const char *calcora_engine_export_session(void);
+const char *calcora_engine_restore_session(const char *archive);
+const char *calcora_engine_export_var_data(const char *name);
+const char *calcora_engine_set_var_data(
+    const char *name,
+    const double *values,
+    int rows,
+    int cols,
+    int is_matrix
+);
 
 #ifdef __cplusplus
 }

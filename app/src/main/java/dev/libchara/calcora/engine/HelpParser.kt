@@ -25,8 +25,10 @@ object HelpParser {
     private var preferredLang = 2 // 2=en, 8=zh
     private val helpMap = mutableMapOf<String, HelpEntry>()
     private val allNames = mutableListOf<String>()
+    private val seenNames = HashSet<String>(2500)
     private val indexedNames = mutableListOf<IndexedName>()
     private val sortedNames = mutableListOf<String>()
+    private val whitespaceRegex = Regex("\\s+")
     private val searchCache = object : LinkedHashMap<String, List<Scored>>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Scored>>): Boolean = size > 96
     }
@@ -39,6 +41,7 @@ object HelpParser {
         isReady.value = false
         helpMap.clear()
         allNames.clear()
+        seenNames.clear()
         indexedNames.clear()
         sortedNames.clear()
         searchCache.clear()
@@ -58,7 +61,7 @@ object HelpParser {
 
                 fun saveCurrent() {
                     if (currentName.isBlank()) return
-                    val aliases = currentName.split(Regex("\\s+")).filter(String::isNotBlank)
+                    val aliases = currentName.split(whitespaceRegex).filter(String::isNotBlank)
                     val name = aliases.first()
                     val entry = HelpEntry(
                         name = name,
@@ -69,7 +72,7 @@ object HelpParser {
                     )
                     aliases.forEach { alias ->
                         helpMap[alias] = entry.copy(name = alias)
-                        if (alias !in allNames) allNames.add(alias)
+                        if (seenNames.add(alias)) allNames.add(alias)
                     }
                 }
 

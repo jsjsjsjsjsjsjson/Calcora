@@ -55,6 +55,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import dev.libchara.calcora.R
 import dev.libchara.calcora.engine.HelpParser
 
@@ -151,9 +153,14 @@ fun HelpScreen(
 
     BackHandler(enabled = selectedName != null || showAll, onBack = ::navigateBack)
 
-    val results = remember(query, showAll, helpReady) {
-        if (!helpReady || (query.isBlank() && !showAll)) emptyList()
-        else HelpParser.searchScored(query.trim())
+    var results by remember { mutableStateOf<List<HelpParser.Scored>>(emptyList()) }
+    LaunchedEffect(query, showAll, helpReady) {
+        if (!helpReady || (query.isBlank() && !showAll)) {
+            results = emptyList()
+        } else {
+            val trimmed = query.trim()
+            results = withContext(Dispatchers.Default) { HelpParser.searchScored(trimmed) }
+        }
     }
 
     Column(
@@ -407,38 +414,38 @@ private fun HelpHome(onOpenEntry: (String) -> Unit) {
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        val chipShape = remember { RoundedCornerShape(9.dp) }
+                        val chipBg = colors.surfaceVariant.copy(alpha = 0.55f)
                         visibleCommands.forEach { command ->
-                            Surface(
+                            Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .clickable { onOpenEntry(command) },
-                                shape = RoundedCornerShape(9.dp),
-                                color = colors.surfaceVariant.copy(alpha = 0.55f)
+                                    .clip(chipShape)
+                                    .background(chipBg)
+                                    .clickable { onOpenEntry(command) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Text(
                                     text = command,
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,
-                                    color = colors.onSurface,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    color = colors.onSurface
                                 )
                             }
                         }
                         if (category.commands.size > limit) {
-                            Surface(
+                            Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .clickable { expandedMap[category.title] = !isExpanded },
-                                shape = RoundedCornerShape(9.dp),
-                                color = colors.primaryContainer.copy(alpha = 0.65f)
+                                    .clip(chipShape)
+                                    .background(colors.primaryContainer.copy(alpha = 0.65f))
+                                    .clickable { expandedMap[category.title] = !isExpanded }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Text(
                                     text = if (isExpanded) "−" else "+${category.commands.size - limit}",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = colors.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    color = colors.onPrimaryContainer
                                 )
                             }
                         }
