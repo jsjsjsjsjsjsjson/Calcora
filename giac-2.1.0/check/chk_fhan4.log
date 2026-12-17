@@ -1,0 +1,159 @@
+// Using locale /usr/local/share/locale/
+// C
+// /usr/local/share/locale/
+// giac
+// UTF-8
+// Maximum number of parallel threads 1
+// Giac share root-directory:/usr/local/share/giac/
+// Giac share root-directory:/usr/local/share/giac/
+Added 0 synonyms
+// Giac share root-directory:/usr/local/share/giac/
+// Warning: a, declared as global variable(s). If symbolic variables are required, declare them as local and run purge
+// Success
+// Success
+// Success
+// Success
+// Success
+// Success
+// Success
+// Success
+// End defining T
+============== restarted ===============
+// Time 0
+// Time 0
+// Time 0
+// Time 0.01
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+// Time 0.02
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+// Time 0.05
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+0
+0
+0
+0
+// Time 0.08
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+0
+// Time 0.14
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0.01
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0.01
+// Time 0
+// Time 0.01
+// Time 0
+// Time 0.04
+  *** _ZM_mul_worker: Warning: increasing stack size to 4096000.
+// Time 0.13
+// Time 0.15
+// Time 0.11
+// Time 0
+// Time 0
+// Time 0
+// Time 0.01
+// Time 0.14
+// Time 0.14
+// Time 0.11
+// Time 0
+// Time 0
+// Time 0
+// Time 0.01
+// Time 0
+  ***   Warning: increasing stack size to 4096000.
+// Time 0.25
+// Time 0.17
+// Time 0.33
+// Time 0.17
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0.23
+// Time 0
+// Time 0.01
+// Time 0
+
+Evaluation time: 1.08
+// Time 1.08
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0.01
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0
+// Time 0.01
+// Total time 3.43
+PASS chk_fhan4 (exit status: 0)

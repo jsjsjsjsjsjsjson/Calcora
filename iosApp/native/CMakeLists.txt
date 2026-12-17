@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 get_filename_component(REPOSITORY_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
-set(GIAC_SOURCE_DIR "${REPOSITORY_ROOT}/giac-2.0.0")
+set(GIAC_SOURCE_DIR "${REPOSITORY_ROOT}/giac-2.1.0")
 set(GIAC_ORIGINAL_SRC "${GIAC_SOURCE_DIR}/src")
 set(LIBTOMMATH_DIR "${REPOSITORY_ROOT}/third_party/libtommath-1.3.0")
 set(GIAC_SRC "${CMAKE_CURRENT_BINARY_DIR}/giac-src")
@@ -21,8 +21,8 @@ string(REPLACE "#define ENABLE_NLS 1" "/* Calcora: no gettext/NLS */" GIAC_IOS_C
 string(REPLACE "#define HAVE_LIBINTL 1" "/* Calcora: no libintl */" GIAC_IOS_CONFIG "${GIAC_IOS_CONFIG}")
 string(REPLACE "/* #define HAVE_LIBGSL 1 */" "/* Calcora: no GSL */" GIAC_IOS_CONFIG "${GIAC_IOS_CONFIG}")
 string(REPLACE "/* #undef HAVE_TOMMATH_H */" "#define HAVE_TOMMATH_H 1" GIAC_IOS_CONFIG "${GIAC_IOS_CONFIG}")
-string(REPLACE "#define PACKAGE_VERSION \"0.9.8\"" "#define PACKAGE_VERSION \"2.0.0\"" GIAC_IOS_CONFIG "${GIAC_IOS_CONFIG}")
-string(REPLACE "#define VERSION \"0.9.8\"" "#define VERSION \"2.0.0\"" GIAC_IOS_CONFIG "${GIAC_IOS_CONFIG}")
+string(REPLACE "#define PACKAGE_VERSION \"0.9.8\"" "#define PACKAGE_VERSION \"2.1.0\"" GIAC_IOS_CONFIG "${GIAC_IOS_CONFIG}")
+string(REPLACE "#define VERSION \"0.9.8\"" "#define VERSION \"2.1.0\"" GIAC_IOS_CONFIG "${GIAC_IOS_CONFIG}")
 file(WRITE "${GIAC_SRC}/config.h" "${GIAC_IOS_CONFIG}")
 
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
@@ -55,7 +55,7 @@ set(GIAC_CORE_SOURCES
     ${GIAC_SRC}/prog.cc ${GIAC_SRC}/pari.cc ${GIAC_SRC}/cocoa.cc
     ${GIAC_SRC}/usual.cc ${GIAC_SRC}/identificateur.cc ${GIAC_SRC}/gen.cc
     ${GIAC_SRC}/unary.cc ${GIAC_SRC}/tinymt32.cc ${GIAC_SRC}/sha256.c
-    ${GIAC_SRC}/first.cc)
+    ${GIAC_SRC}/first.cc ${GIAC_SRC}/proba.cc)
 
 add_library(giac_core STATIC ${GIAC_CORE_SOURCES})
 target_include_directories(giac_core PRIVATE ${GIAC_SRC} ${GIAC_SOURCE_DIR} ${LIBTOMMATH_DIR})

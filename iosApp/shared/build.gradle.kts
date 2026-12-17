@@ -107,7 +107,7 @@ nativeTargets.forEach { (taskSuffix, targetName) ->
             repositoryRoot.resolve("app/src/main/cpp/calcora_engine.h"),
             repositoryRoot.resolve("iosApp/native/CMakeLists.txt")
         )
-        inputs.dir(repositoryRoot.resolve("giac-2.0.0/src"))
+        inputs.dir(repositoryRoot.resolve("giac-2.1.0/src"))
         inputs.dir(repositoryRoot.resolve("third_party/libtommath-1.3.0"))
         outputs.file(output.map { it.file("libcalcora.a") })
         commandLine(

@@ -4,7 +4,7 @@ project(calcora)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(GIAC_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../giac-2.0.0")
+set(GIAC_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../giac-2.1.0")
 set(GIAC_SRC "${GIAC_SOURCE_DIR}/src")
 set(LIBTOMMATH_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/libtommath-1.3.0")
 
@@ -64,7 +64,8 @@ set(GIAC_CORE_SOURCES
         ${GIAC_SRC}/unary.cc
         ${GIAC_SRC}/tinymt32.cc
         ${GIAC_SRC}/sha256.c
-        ${GIAC_SRC}/first.cc)
+        ${GIAC_SRC}/first.cc
+        ${GIAC_SRC}/proba.cc)
 
 add_library(giac_core STATIC ${GIAC_CORE_SOURCES})
 target_include_directories(giac_core PRIVATE ${GIAC_SRC} ${GIAC_SOURCE_DIR} ${LIBTOMMATH_DIR})

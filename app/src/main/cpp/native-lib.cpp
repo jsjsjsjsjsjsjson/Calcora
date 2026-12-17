@@ -1304,7 +1304,7 @@ std::string make_result(const std::string &symbolic, const std::string &numeric 
         << "\",\"numericAstJson\":\"" << json_escape(numericAstJson)
         << "\",\"backend\":\"" << json_escape(
 #if CALCULATORPLUS_WITH_GIAC
-            "giac 2.0.0 native core"
+            "giac 2.1.0 native core"
 #else
             "native xcas-compatible subset; giac source at " CALCULATORPLUS_GIAC_SOURCE
 #endif
@@ -1492,7 +1492,7 @@ std::string evaluate_with_giac(const std::string &expr, const std::string &mode)
                  << "\",\"astJson\":\"" << json_escape(astJson)
                  << "\",\"numericAstJson\":\"" << json_escape(numericAstJson)
                  << "\",\"error\":\"\""
-                 << ",\"backend\":\"giac 2.0.0 native core\""
+                 << ",\"backend\":\"giac 2.1.0 native core\""
                  << ",\"isGraphic\":" << (isGraphic ? "true" : "false");
         if (isGraphic) {
             plotJson << ",\"plotData\":\"" << json_escape(plotData) << "\"";
@@ -2922,9 +2922,9 @@ extern "C" void calcora_engine_set_help_dir(const char *path) {
 extern "C" const char *calcora_engine_version(void) {
     return keep_c_api_result(
 #if CALCULATORPLUS_WITH_GIAC
-        std::string("Giac 2.0.0 native core integrated from ") + CALCULATORPLUS_GIAC_SOURCE
+        std::string("Giac 2.1.0 native core integrated from ") + CALCULATORPLUS_GIAC_SOURCE
 #else
-        std::string("Calcora native xcas-compatible subset; giac 2.0.0 source present at ") + CALCULATORPLUS_GIAC_SOURCE
+        std::string("Calcora native xcas-compatible subset; giac 2.1.0 source present at ") + CALCULATORPLUS_GIAC_SOURCE
 #endif
     );
 }

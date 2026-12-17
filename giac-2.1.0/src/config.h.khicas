@@ -1,0 +1,25 @@
+/* config.h.khicas: the configuration of the native KhiCAS (SDL) application built by
+   src/Makefile.am when configure finds the SDL. This file is force-included (-include) by the
+   khicas objects (with -UHAVE_CONFIG_H): the config.h made by configure (the libraries found
+   for giac/xcas: pthread, GSL, LAPACK, PARI, NTL...), without the xcas interface (FLTK,
+   OpenGL, X11) and the xcas MicroPython/QuickJS (KhiCAS: its own MicroPython, MICROPY_LIB). */
+#ifndef KHICAS_CONFIG_H
+#define KHICAS_CONFIG_H
+#include "config.h"
+#undef HAVE_LIBFLTK
+#undef HAVE_LIBFLTK_GL
+#undef HAVE_LIBFLTK_IMAGES
+#undef HAVE_LIBFLTK_JPEG
+#undef HAVE_LIBFLVW
+#undef HAVE_LIBGL
+#undef HAVE_LIBX11
+#undef HAVE_LIBXEXT
+#undef USE_OPENGL32
+/* KhiCAS: its own translations (kdisplay.cc: gettext) */
+#undef HAVE_GETTEXT
+#undef HAVE_DCGETTEXT
+/* flags of the giac/xcas build (configure: CXXFLAGS, CFLAGS) not used by KhiCAS */
+#undef QUICKJS
+#undef HAVE_LIBMICROPYTHON
+#undef CONFIG_BIGNUM
+#endif /* KHICAS_CONFIG_H */

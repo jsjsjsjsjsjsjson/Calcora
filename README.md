@@ -40,13 +40,13 @@ cd Calcora
 ./gradlew assembleRelease  # release build (-O3 native, minified)
 ```
 
-The project bundles a subset of the [Giac 2.0.0](https://www-fourier.ujf-grenoble.fr/~parisse/giac.html) C++ source tree under `giac-2.0.0/` and builds it via CMake in `app/src/main/cpp/CMakeLists.txt`. Only `arm64-v8a` is targeted.
+The project bundles a subset of the [Giac 2.1.0](https://www-fourier.ujf-grenoble.fr/~parisse/giac.html) C++ source tree under `giac-2.1.0/` and builds it via CMake in `app/src/main/cpp/CMakeLists.txt`. Only `arm64-v8a` is targeted.
 
 ## License
 
 This project's original code is licensed under the MIT License.
 
-Giac/Xcas is © Bernard Parisse and contributors, licensed under GPLv3. See `giac-2.0.0/COPYING`.
+Giac/Xcas is © Bernard Parisse and contributors, licensed under GPLv3. See `giac-2.1.0/COPYING`.
 
 ---
 

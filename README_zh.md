@@ -40,13 +40,13 @@ cd Calcora
 ./gradlew assembleRelease  # Release 构建（native -O3，已混淆）
 ```
 
-项目将 [Giac 2.0.0](https://www-fourier.ujf-grenoble.fr/~parisse/giac.html) C++ 源码树子集置于 `giac-2.0.0/` 下，通过 `app/src/main/cpp/CMakeLists.txt` 里的 CMake 编译。仅构建 `arm64-v8a`。
+项目将 [Giac 2.1.0](https://www-fourier.ujf-grenoble.fr/~parisse/giac.html) C++ 源码树子集置于 `giac-2.1.0/` 下，通过 `app/src/main/cpp/CMakeLists.txt` 里的 CMake 编译。仅构建 `arm64-v8a`。
 
 ## 许可证
 
 本项目原始代码基于 MIT License 授权。
 
-Giac/Xcas © Bernard Parisse 及贡献者，基于 GPLv3 授权。详见 `giac-2.0.0/COPYING`。
+Giac/Xcas © Bernard Parisse 及贡献者，基于 GPLv3 授权。详见 `giac-2.1.0/COPYING`。
 
 ---
 

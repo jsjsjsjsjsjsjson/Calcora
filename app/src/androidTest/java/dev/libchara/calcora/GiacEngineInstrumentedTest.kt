@@ -26,12 +26,12 @@ class GiacEngineInstrumentedTest {
     @Test
     fun nativeGiacBackendEvaluatesCoreExpressionsAndEmitsAst() {
         assertTrue(GiacEngine.init())
-        assertTrue(GiacEngine.version().contains("Giac 2.0.0 native core"))
+        assertTrue(GiacEngine.version().contains("Giac 2.1.0 native core"))
 
         val arithmetic = GiacEngine.evaluate("1+2*3", EvalMode.Auto)
         assertNull(arithmetic.error, arithmetic.error)
         assertEquals("7", arithmetic.symbolic)
-        assertTrue(arithmetic.backend.contains("giac 2.0.0 native core"))
+        assertTrue(arithmetic.backend.contains("giac 2.1.0 native core"))
         val arithAst = MathAstCodec.fromJson(arithmetic.astJson)
         assertTrue(arithAst is MathNode.Text && arithAst.value == "7")
 
