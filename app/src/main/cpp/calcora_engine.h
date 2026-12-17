@@ -33,6 +33,8 @@ const char *calcora_engine_purge_variable(const char *name);
 const char *calcora_engine_export_session(void);
 const char *calcora_engine_restore_session(const char *archive);
 const char *calcora_engine_export_var_data(const char *name);
+const char *calcora_engine_export_var_meta(const char *name);
+int calcora_engine_export_var_doubles(const char *name, double *out_values, int max_count);
 const char *calcora_engine_set_var_data(
     const char *name,
     const double *values,

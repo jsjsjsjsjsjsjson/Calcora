@@ -82,6 +82,7 @@ import dev.libchara.calcora.data.DataImportParser
 import dev.libchara.calcora.data.DataImportPreview
 import dev.libchara.calcora.data.DataImportSource
 import dev.libchara.calcora.data.DataOutputShape
+import dev.libchara.calcora.data.ExportListOrientation
 import dev.libchara.calcora.data.ExportedVarData
 import dev.libchara.calcora.data.RelativeTimeInfo
 import dev.libchara.calcora.data.WavEncoding
@@ -627,7 +628,7 @@ fun VariableManagerSheet(
                             }
                         },
                         onPurge = { workbench.purgeVariableAsync(item.name) },
-                        onExport = if (exportSupported && item.kind == VarKind.Var && item.valueText.trimStart().startsWith("[")) {
+                        onExport = if (exportSupported && item.kind == VarKind.Var && item.exportable) {
                             { workbench.dataExportRequest = item }
                         } else null
                     )
@@ -1042,7 +1043,13 @@ private fun DataImportDialog(
     var varName by remember(source) {
         mutableStateOf(DataImportParser.suggestVariableName(source.fileName, existingNames))
     }
-    var options by remember(source) { mutableStateOf(DataImportOptions()) }
+    val initialKind = remember(source) { DataImportParser.detectKind(source) }
+    var options by remember(source) {
+        mutableStateOf(
+            if (initialKind == DataImportKind.AudioWav) DataImportOptions(maxItems = 0)
+            else DataImportOptions()
+        )
+    }
     var preview by remember(source) { mutableStateOf<DataImportPreview?>(null) }
     var parsing by remember(source) { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
@@ -1342,7 +1349,8 @@ private fun DataImportDialog(
                                     values = p.flatValues,
                                     rows = p.rowCount,
                                     cols = p.colCount,
-                                    isMatrix = p.isMatrix
+                                    isMatrix = p.isMatrix,
+                                    sampleRateHz = p.sampleRateHz
                                 )
                                 saving = false
                                 if (res.ok) onDismiss()
@@ -1376,15 +1384,25 @@ private fun DataExportDialog(
     onExportFile: (fileName: String, mimeType: String, bytes: ByteArray) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     var varData by remember(varInfo.name) { mutableStateOf<ExportedVarData?>(null) }
     var loading by remember(varInfo.name) { mutableStateOf(true) }
-    var options by remember(varInfo.name) { mutableStateOf(DataExportOptions()) }
+    val rememberedSampleRate = remember(varInfo.name) { workbench.audioSampleRateFor(varInfo.name) }
+    var options by remember(varInfo.name) {
+        mutableStateOf(
+            if (rememberedSampleRate != null) DataExportOptions(wavSampleRate = rememberedSampleRate)
+            else DataExportOptions()
+        )
+    }
     var encoded by remember(varInfo.name) { mutableStateOf<DataExportResult?>(null) }
     var encoding by remember(varInfo.name) { mutableStateOf(false) }
+    var exporting by remember(varInfo.name) { mutableStateOf(false) }
+    var exportError by remember(varInfo.name) { mutableStateOf("") }
 
     LaunchedEffect(varInfo.name) {
         loading = true
+        exportError = ""
         val loaded = workbench.loadExportableVarData(varInfo.name)
         varData = loaded
         options = options.copy(wavInputNormalized = DataExportCodec.suggestsNormalizedAudio(loaded))
@@ -1394,8 +1412,9 @@ private fun DataExportDialog(
     LaunchedEffect(varData, options) {
         val data = varData ?: return@LaunchedEffect
         encoding = true
+        exportError = ""
         encoded = withContext(Dispatchers.Default) {
-            DataExportCodec.encode(varInfo.name, data, options)
+            DataExportCodec.encodePreview(varInfo.name, data, options)
         }
         encoding = false
     }
@@ -1454,6 +1473,32 @@ private fun DataExportDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                val loadedData = varData
+                if ((options.format == DataExportFormat.Csv || options.format == DataExportFormat.Tsv) &&
+                    loadedData != null && loadedData.error == null && !loadedData.isMatrix && loadedData.colCount > 1
+                ) {
+                    Text(
+                        text = stringResource(R.string.data_export_list_layout),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.onSurfaceVariant
+                    )
+                    SegmentedSlidingBar(
+                        items = ExportListOrientation.entries,
+                        selectedItem = options.listOrientation,
+                        labelFor = { orient ->
+                            stringResource(
+                                when (orient) {
+                                    ExportListOrientation.Row -> R.string.data_export_list_row
+                                    ExportListOrientation.Column -> R.string.data_export_list_column
+                                }
+                            )
+                        },
+                        onSelect = { options = options.copy(listOrientation = it) },
+                        height = 32.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 when (options.format) {
                     DataExportFormat.Binary -> {
                         Text(
@@ -1484,11 +1529,21 @@ private fun DataExportDialog(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf(8000, 16000, 44100, 48000).forEach { rate ->
+                            val rateChoices = buildList {
+                                addAll(listOf(8000, 16000, 22050, 44100, 48000))
+                                if (rememberedSampleRate != null && rememberedSampleRate !in this) {
+                                    add(rememberedSampleRate)
+                                }
+                            }.distinct().sorted()
+                            rateChoices.forEach { rate ->
+                                val label = when {
+                                    rate == 22050 -> "22.05k"
+                                    rate == 44100 -> "44.1k"
+                                    rate % 1000 == 0 -> "${rate / 1000}k"
+                                    else -> "${rate}Hz"
+                                }
                                 CompactSheetButton(
-                                    label = "${rate / 1000.0}k".removeSuffix(".0k").let {
-                                        if (rate == 44100) "44.1k" else "${rate / 1000}k"
-                                    },
+                                    label = label,
                                     accent = options.wavSampleRate == rate,
                                     onClick = { options = options.copy(wavSampleRate = rate) }
                                 )
@@ -1561,7 +1616,15 @@ private fun DataExportDialog(
                     }
                 }
 
-                val readyOut = encoded?.takeIf { !loading && !encoding && it.error == null && it.bytes.isNotEmpty() }
+                if (exportError.isNotBlank()) {
+                    Text(
+                        text = exportError,
+                        color = colors.error,
+                        fontSize = 12.sp
+                    )
+                }
+
+                val readyPreview = encoded?.takeIf { !loading && !encoding && !exporting && it.error == null }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1574,14 +1637,40 @@ private fun DataExportDialog(
                     }
                     Button(
                         onClick = {
-                            val out = readyOut ?: return@Button
-                            onDismiss()
-                            onExportFile(out.fileName, out.mimeType, out.bytes)
+                            val data = loadedData ?: return@Button
+                            val previewOut = readyPreview ?: return@Button
+                            if (previewOut.bytes.isNotEmpty()) {
+                                onDismiss()
+                                onExportFile(previewOut.fileName, previewOut.mimeType, previewOut.bytes)
+                            } else {
+                                exporting = true
+                                exportError = ""
+                                scope.launch {
+                                    val full = withContext(Dispatchers.Default) {
+                                        DataExportCodec.encode(varInfo.name, data, options)
+                                    }
+                                    exporting = false
+                                    if (full.error != null || full.bytes.isEmpty()) {
+                                        exportError = full.error ?: "Failed to encode data"
+                                    } else {
+                                        onDismiss()
+                                        onExportFile(full.fileName, full.mimeType, full.bytes)
+                                    }
+                                }
+                            }
                         },
-                        enabled = readyOut != null,
+                        enabled = readyPreview != null,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(stringResource(R.string.data_export_action))
+                        if (exporting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.onPrimary
+                            )
+                        } else {
+                            Text(stringResource(R.string.data_export_action))
+                        }
                     }
                 }
             }

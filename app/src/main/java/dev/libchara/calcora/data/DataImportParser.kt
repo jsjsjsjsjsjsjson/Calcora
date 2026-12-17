@@ -2,7 +2,6 @@ package dev.libchara.calcora.data
 
 import dev.libchara.calcora.engine.isValidWorkspaceSymbol
 import kotlin.math.abs
-import kotlin.math.floor
 import kotlin.math.roundToLong
 
 const val DATA_IMPORT_MAX_ELEMENTS = 1_000_000
@@ -49,6 +48,7 @@ data class DataImportPreview(
     val rowCount: Int,
     val colCount: Int,
     val columnHeaders: List<String> = emptyList(),
+    val sampleRateHz: Int? = null,
     val error: String? = null
 ) {
     fun formatAsXcas(maxElements: Int = Int.MAX_VALUE): String =
@@ -90,13 +90,16 @@ object DataImportParser {
         val ext = source.fileName.substringAfterLast('.', "").lowercase()
         if (ext == "wav") return DataImportKind.AudioWav
 
-        val seemsBinary = bytes.take(4096).any { b ->
-            val u = b.toInt() and 0xFF
-            u == 0 || (u < 32 && u != 9 && u != 10 && u != 13)
+        val hasUtf16Bom = isUtf16Bom(bytes)
+        if (!hasUtf16Bom) {
+            val seemsBinary = bytes.take(4096).any { b ->
+                val u = b.toInt() and 0xFF
+                u == 0 || (u < 32 && u != 9 && u != 10 && u != 13)
+            }
+            if (seemsBinary) return DataImportKind.Binary
         }
-        if (seemsBinary) return DataImportKind.Binary
 
-        val text = runCatching { decodeUtf8StrippingBom(bytes) }.getOrNull()?.trim().orEmpty()
+        val text = decodeTextStrippingBom(bytes).trim()
         if (text.isEmpty()) return DataImportKind.Binary
         if (ext == "json" || text.startsWith("[") || text.startsWith("{")) {
             if (JsonMiniParser.parse(text) != null) return DataImportKind.Json
@@ -191,7 +194,6 @@ object DataImportParser {
         val maxItems = resolveLimit(options.maxItems)
         val outCols = if (asMatrix) numChannels else 1
         val targetFrames = (maxItems / outCols).coerceIn(1, totalFrames)
-        val step = if (targetFrames >= totalFrames) 1.0 else totalFrames.toDouble() / targetFrames
 
         fun readSample(offset: Int): Double = when {
             audioFormat == 3 && bitsPerSample == 32 -> {
@@ -217,24 +219,26 @@ object DataImportParser {
             else -> 0.0
         }
 
+        // Always read consecutive 1:1 frames so pitch and playback speed remain unaltered.
         val flat = DoubleArray(targetFrames * outCols)
         var writeIdx = 0
         for (i in 0 until targetFrames) {
-            val frameIdx = floor(i * step).toInt().coerceIn(0, totalFrames - 1)
-            val frameOffset = dataStart + frameIdx * frameSize
+            val frameOffset = dataStart + i * frameSize
             for (ch in 0 until outCols) {
                 flat[writeIdx++] = readSample(frameOffset + ch * bytesPerSample)
             }
         }
 
-        val summary = "WAV · ${sampleRate} Hz · ${bitsPerSample}-bit · ${numChannels}ch · $totalFrames frames"
+        val frameLabel = if (targetFrames < totalFrames) "$targetFrames/$totalFrames frames" else "$totalFrames frames"
+        val summary = "WAV · ${sampleRate} Hz · ${bitsPerSample}-bit · ${numChannels}ch · $frameLabel"
         return buildFlatOutput(
             kind = DataImportKind.AudioWav,
             summary = summary,
             flatValues = flat,
             isMatrix = asMatrix,
             rowCount = if (asMatrix) targetFrames else 1,
-            colCount = if (asMatrix) outCols else targetFrames
+            colCount = if (asMatrix) outCols else targetFrames,
+            sampleRateHz = sampleRate.takeIf { it > 0 }
         )
     }
 
@@ -257,7 +261,7 @@ object DataImportParser {
     }
 
     private fun parseTable(source: DataImportSource, options: DataImportOptions): DataImportPreview {
-        val text = runCatching { decodeUtf8StrippingBom(source.bytes) }.getOrNull().orEmpty()
+        val text = decodeTextStrippingBom(source.bytes)
         val lines = text.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }
@@ -378,7 +382,7 @@ object DataImportParser {
     // -------------------------------------------------------------------------
 
     private fun parseJson(source: DataImportSource, options: DataImportOptions): DataImportPreview {
-        val text = runCatching { decodeUtf8StrippingBom(source.bytes) }.getOrNull().orEmpty()
+        val text = decodeTextStrippingBom(source.bytes)
         val parsed = JsonMiniParser.parse(text)
             ?: return errorPreview(DataImportKind.Json, "Invalid JSON syntax")
         val maxItems = resolveLimit(options.maxItems)
@@ -429,11 +433,44 @@ object DataImportParser {
                     val minCol = matrixRows.minOf { it.size }
                     return JsonDataset(matrixRows.map { it.take(minCol) })
                 }
-                // 3) Array of records [{"a": 1, "b": 2}, ...]
+                // 3) N-D nested numeric arrays (3D+ tensors -> flatten slices into 2D rows)
+                if (node.items.all { it is JsonVal.Arr }) {
+                    val flatRows = ArrayList<List<Double>>()
+                    var total = 0
+                    fun collectNestedRows(arr: JsonVal.Arr): Boolean {
+                        if (arr.items.isEmpty()) return false
+                        if (arr.items.all { it is JsonVal.Num }) {
+                            val row = arr.items.take((maxItems - total).coerceAtLeast(0))
+                                .mapNotNull { (it as? JsonVal.Num)?.value }
+                            if (row.isEmpty()) return false
+                            flatRows += row
+                            total += row.size
+                            return true
+                        }
+                        if (arr.items.all { it is JsonVal.Arr }) {
+                            for (child in arr.items) {
+                                if (total >= maxItems) break
+                                if (!collectNestedRows(child as JsonVal.Arr)) return false
+                            }
+                            return flatRows.isNotEmpty()
+                        }
+                        return false
+                    }
+                    if (collectNestedRows(node) && flatRows.isNotEmpty()) {
+                        val minCol = flatRows.minOf { it.size }
+                        if (minCol > 0) return JsonDataset(flatRows.map { it.take(minCol) })
+                    }
+                }
+                // 4) Array of records [{"a": 1, "b": 2}, ...]
                 val objList = node.items.mapNotNull { it as? JsonVal.Obj }
                 if (objList.isNotEmpty() && objList.size == node.items.size) {
-                    val firstObj = objList.first()
-                    val numericKeys = firstObj.entries.filter { it.value is JsonVal.Num }.map { it.key }
+                    val keySet = LinkedHashSet<String>()
+                    objList.take(32).forEach { obj ->
+                        obj.entries.forEach { e ->
+                            if (e.value is JsonVal.Num) keySet += e.key
+                        }
+                    }
+                    val numericKeys = keySet.toList()
                     if (numericKeys.isNotEmpty()) {
                         val rows = ArrayList<List<Double>>()
                         var total = 0
@@ -449,7 +486,7 @@ object DataImportParser {
                         return JsonDataset(rows, numericKeys)
                     }
                 }
-                // 4) Recurse into children and pick largest dataset
+                // 5) Recurse into children and pick largest dataset
                 node.items.asSequence().mapNotNull { extractNumericDataset(it, maxItems) }.firstOrNull()
             }
             is JsonVal.Obj -> {
@@ -585,7 +622,8 @@ object DataImportParser {
         isMatrix: Boolean,
         rowCount: Int,
         colCount: Int,
-        columnHeaders: List<String> = emptyList()
+        columnHeaders: List<String> = emptyList(),
+        sampleRateHz: Int? = null
     ): DataImportPreview {
         if (flatValues.isEmpty()) return errorPreview(kind, "No numeric elements parsed")
         val dimsLabel = if (isMatrix) "Matrix $rowCount×$colCount" else "List · ${flatValues.size} items"
@@ -600,7 +638,8 @@ object DataImportParser {
             elementCount = flatValues.size,
             rowCount = rowCount,
             colCount = colCount,
-            columnHeaders = columnHeaders
+            columnHeaders = columnHeaders,
+            sampleRateHz = sampleRateHz
         )
     }
 
@@ -691,11 +730,42 @@ object DataImportParser {
         return cleaned.toDoubleOrNull()?.takeIf { it.isFinite() }
     }
 
-    private fun decodeUtf8StrippingBom(bytes: ByteArray): String {
+    private fun isUtf16Bom(bytes: ByteArray): Boolean {
+        if (bytes.size < 2) return false
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        return (b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF)
+    }
+
+    private fun decodeTextStrippingBom(bytes: ByteArray): String {
+        if (bytes.size >= 2) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            if (b0 == 0xFF && b1 == 0xFE) {
+                return decodeUtf16(bytes, start = 2, littleEndian = true)
+            }
+            if (b0 == 0xFE && b1 == 0xFF) {
+                return decodeUtf16(bytes, start = 2, littleEndian = false)
+            }
+        }
         val start = if (bytes.size >= 3 &&
             bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()
         ) 3 else 0
-        return bytes.decodeToString(startIndex = start, throwOnInvalidSequence = true)
+        return bytes.decodeToString(startIndex = start, throwOnInvalidSequence = false)
+    }
+
+    private fun decodeUtf16(bytes: ByteArray, start: Int, littleEndian: Boolean): String {
+        val pairs = ((bytes.size - start).coerceAtLeast(0)) / 2
+        return buildString(pairs) {
+            var pos = start
+            while (pos + 1 < bytes.size) {
+                val lo = bytes[pos].toInt() and 0xFF
+                val hi = bytes[pos + 1].toInt() and 0xFF
+                val codeUnit = if (littleEndian) (lo or (hi shl 8)) else ((lo shl 8) or hi)
+                append(codeUnit.toChar())
+                pos += 2
+            }
+        }
     }
 
     private fun fourCC(b: ByteArray, off: Int): String = buildString(4) {
@@ -777,7 +847,7 @@ internal class JsonMiniParser(private val s: String) {
     }
 
     private fun readValue(depth: Int): JsonVal? {
-        if (depth > 32) return null
+        if (depth > 64) return null
         skipWs()
         if (i >= s.length) return null
         return when (s[i]) {

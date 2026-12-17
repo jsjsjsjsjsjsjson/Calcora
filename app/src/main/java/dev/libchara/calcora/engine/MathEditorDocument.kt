@@ -314,11 +314,18 @@ class MathEditorState private constructor(
     }
 
     fun isInsideMatrix(): Boolean =
-        cursor.path.any { step ->
-            val parentPath = cursor.path.takeWhile { it !== step }
-            val slot = getSlot(root, parentPath)
-            slot?.items?.getOrNull(step.itemIndex) is EditItem.Matrix
+        cursor.path.indices.any { idx ->
+            val parentPath = cursor.path.subList(0, idx)
+            val step = cursor.path[idx]
+            getSlot(root, parentPath)?.items?.getOrNull(step.itemIndex) is EditItem.Matrix
         }
+
+    private fun isDirectParentMatrix(): Boolean {
+        if (cursor.path.isEmpty()) return false
+        val parentPath = cursor.path.dropLast(1)
+        val step = cursor.path.last()
+        return getSlot(root, parentPath)?.items?.getOrNull(step.itemIndex) is EditItem.Matrix
+    }
 
     /**
      * Extracts the alphanumeric/underscore identifier touching [cursor.index] in the
@@ -377,9 +384,18 @@ class MathEditorState private constructor(
             "×", "·", "*" -> return insertItem(EditItem.Sym("·"))
             "−", "-" -> return insertItem(EditItem.Sym("−"))
             "(" -> return insertTemplate(MathTemplate.Parens)
-            "[" -> return insertTemplate(MathTemplate.Brackets)
+            "[" -> return if (isDirectParentMatrix()) {
+                matrixEdit(addRow = true, moveToNewCell = true)
+            } else {
+                insertTemplate(MathTemplate.Brackets)
+            }
             "{" -> return insertTemplate(MathTemplate.Braces)
             "|" -> return insertTemplate(MathTemplate.Abs)
+            "," -> return if (isDirectParentMatrix()) {
+                matrixEdit(addCol = true, moveToNewCell = true)
+            } else {
+                insertItem(EditItem.Sym(","))
+            }
             ")", "]", "}" -> return handleClosingDelimiter(raw)
         }
         if (raw.length == 1) {
@@ -625,12 +641,15 @@ class MathEditorState private constructor(
     }
 
     private fun handleClosingDelimiter(closer: String): MathEditorState {
-        // Walk upward to see if cursor is inside a matching Delimited group
+        // Walk upward to see if cursor is inside a matching Delimited group (or Matrix for ']')
         for (depth in cursor.path.size downTo 1) {
             val parentPath = cursor.path.subList(0, depth - 1)
             val step = cursor.path[depth - 1]
             val item = getSlot(root, parentPath)?.items?.getOrNull(step.itemIndex)
             if (item is EditItem.Delimited && item.right == closer) {
+                return moveCursorOnly(EditCursor(parentPath, step.itemIndex + 1))
+            }
+            if (closer == "]" && item is EditItem.Matrix) {
                 return moveCursorOnly(EditCursor(parentPath, step.itemIndex + 1))
             }
         }
@@ -960,11 +979,18 @@ class MathEditorState private constructor(
     // Matrix Structural Editing
     // =========================================================================
 
-    fun matrixEdit(addRow: Boolean = false, removeRow: Boolean = false, addCol: Boolean = false, removeCol: Boolean = false): MathEditorState {
-        val matDepth = cursor.path.indexOfLast { step ->
-            val parentPath = cursor.path.subList(0, cursor.path.indexOf(step))
+    fun matrixEdit(
+        addRow: Boolean = false,
+        removeRow: Boolean = false,
+        addCol: Boolean = false,
+        removeCol: Boolean = false,
+        moveToNewCell: Boolean = false
+    ): MathEditorState {
+        val matDepth = cursor.path.indices.lastOrNull { idx ->
+            val parentPath = cursor.path.subList(0, idx)
+            val step = cursor.path[idx]
             getSlot(root, parentPath)?.items?.getOrNull(step.itemIndex) is EditItem.Matrix
-        }
+        } ?: -1
         if (matDepth < 0) return this
         val matPath = cursor.path.subList(0, matDepth)
         val matStep = cursor.path[matDepth]
@@ -990,8 +1016,16 @@ class MathEditorState private constructor(
             else -> return this
         }
         val newCols = newRows.first().size
-        val targetRow = curRow.coerceIn(0, newRows.lastIndex)
-        val targetCol = curCol.coerceIn(0, newCols - 1)
+        val targetRow = if (addRow && moveToNewCell) {
+            (curRow + 1).coerceIn(0, newRows.lastIndex)
+        } else {
+            curRow.coerceIn(0, newRows.lastIndex)
+        }
+        val targetCol = when {
+            addRow && moveToNewCell -> 0
+            addCol && moveToNewCell -> (curCol + 1).coerceIn(0, newCols - 1)
+            else -> curCol.coerceIn(0, newCols - 1)
+        }
         val newMat = EditItem.Matrix(newRows)
         val updatedParent = parentSlot.items.toMutableList().apply { set(matStep.itemIndex, newMat) }
         val newRoot = updateSlot(root, matPath, EditSlot(updatedParent))

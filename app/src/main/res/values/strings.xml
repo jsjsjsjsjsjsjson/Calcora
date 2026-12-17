@@ -199,11 +199,15 @@
     <string name="data_import_normalize_audio">Normalize [-1, 1]</string>
     <string name="data_import_skip_header">Skip Header</string>
     <string name="data_import_preview">Preview</string>
-    <string name="data_import_too_large">File exceeds 24 MB limit</string>
+    <string name="data_import_too_large">File exceeds 48 MB limit</string>
+    <string name="data_import_read_failed">Cannot read selected file</string>
     <string name="data_import_action">Import</string>
     <string name="vars_export_data">Export</string>
-    <string name="data_export_title">Export List / Matrix</string>
+    <string name="data_export_title">Export Variable Data</string>
     <string name="data_export_format">Export Format</string>
+    <string name="data_export_list_layout">List Layout</string>
+    <string name="data_export_list_row">Single Row</string>
+    <string name="data_export_list_column">One per Line</string>
     <string name="data_export_wav_rate">Sample Rate</string>
     <string name="data_export_wav_encoding">Encoding</string>
     <string name="data_export_wav_normalized">Input is [-1, 1]</string>

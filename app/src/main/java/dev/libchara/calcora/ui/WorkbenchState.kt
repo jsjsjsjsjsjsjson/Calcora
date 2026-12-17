@@ -68,7 +68,10 @@ class WorkbenchController(
     var varEditorRequest by mutableStateOf<VarEditorRequest?>(null)
     var dataImportRequest by mutableStateOf<DataImportSource?>(null)
     var dataExportRequest by mutableStateOf<VarInfo?>(null)
+    private val audioSampleRates = mutableMapOf<String, Int>()
     private var sessionsEpoch = 0
+
+    fun audioSampleRateFor(name: String): Int? = audioSampleRates[name.trim()]
 
     private fun publishSessions(list: List<WorkspaceSession>) {
         sessionsEpoch++
@@ -183,6 +186,7 @@ class WorkbenchController(
     suspend fun saveVariable(name: String, expr: String): EngineOpResult = ioMutex.withLock {
         val op = withContext(Dispatchers.Default) { GiacEngine.setVariable(name, expr) }
         if (op.ok) {
+            audioSampleRates.remove(name.trim())
             persistCurrentLocked()
         }
         op
@@ -193,12 +197,19 @@ class WorkbenchController(
         values: DoubleArray,
         rows: Int,
         cols: Int,
-        isMatrix: Boolean
+        isMatrix: Boolean,
+        sampleRateHz: Int? = null
     ): EngineOpResult = ioMutex.withLock {
         val op = withContext(Dispatchers.Default) {
             GiacEngine.setVariableData(name, values, rows, cols, isMatrix)
         }
         if (op.ok) {
+            val clean = name.trim()
+            if (sampleRateHz != null && sampleRateHz > 0) {
+                audioSampleRates[clean] = sampleRateHz
+            } else {
+                audioSampleRates.remove(clean)
+            }
             persistCurrentLocked()
         }
         op
@@ -239,6 +250,7 @@ class WorkbenchController(
     fun purgeVariableAsync(name: String) {
         scope.launch {
             ioMutex.withLock {
+                audioSampleRates.remove(name.trim())
                 withContext(Dispatchers.Default) { GiacEngine.purgeVariable(name) }
                 persistCurrentLocked()
             }
@@ -248,6 +260,7 @@ class WorkbenchController(
     fun clearAllVariablesAsync() {
         scope.launch {
             ioMutex.withLock {
+                audioSampleRates.clear()
                 withContext(Dispatchers.Default) { GiacEngine.resetSession() }
                 persistCurrentLocked()
             }

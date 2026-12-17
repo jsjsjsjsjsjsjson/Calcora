@@ -8,6 +8,8 @@ import dev.libchara.calcora.generated.resources.Res
 import dev.libchara.calcora.native.calcora_engine_evaluate
 import dev.libchara.calcora.native.calcora_engine_export_session
 import dev.libchara.calcora.native.calcora_engine_export_var_data
+import dev.libchara.calcora.native.calcora_engine_export_var_doubles
+import dev.libchara.calcora.native.calcora_engine_export_var_meta
 import dev.libchara.calcora.native.calcora_engine_help
 import dev.libchara.calcora.native.calcora_engine_init
 import dev.libchara.calcora.native.calcora_engine_inspect_variables
@@ -116,7 +118,31 @@ object GiacEngine {
 
     fun exportVariableData(name: String): ExportedVarData {
         if (!init()) return ExportedVarData(false, emptyList(), "Native backend failed to load")
-        val raw = calcora_engine_export_var_data(name.trim())?.toKString().orEmpty()
+        val clean = name.trim()
+        val metaRaw = calcora_engine_export_var_meta(clean)?.toKString().orEmpty()
+        val meta = DataExportCodec.parseExportVarMetaJson(metaRaw)
+        if (meta.error != null) {
+            return ExportedVarData(false, emptyList(), meta.error)
+        }
+        if (meta.fastNumeric) {
+            val totalLong = meta.rowCount.toLong() * meta.colCount.toLong()
+            if (totalLong in 1L..1_000_000L) {
+                val flat = DoubleArray(totalLong.toInt())
+                val written = flat.usePinned { pinned ->
+                    calcora_engine_export_var_doubles(clean, pinned.addressOf(0), totalLong.toInt())
+                }
+                if (written == totalLong.toInt()) {
+                    return ExportedVarData(
+                        isMatrix = meta.isMatrix,
+                        dims = meta.dims,
+                        flatValues = flat,
+                        flatRowCount = meta.rowCount,
+                        flatColCount = meta.colCount
+                    )
+                }
+            }
+        }
+        val raw = calcora_engine_export_var_data(clean)?.toKString().orEmpty()
         return DataExportCodec.parseExportedVarDataJson(raw)
     }
 

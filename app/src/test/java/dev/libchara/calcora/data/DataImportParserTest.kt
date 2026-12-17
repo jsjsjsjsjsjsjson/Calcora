@@ -41,6 +41,38 @@ class DataImportParserTest {
         val nestedPreview = DataImportParser.parse(DataImportSource("samples.json", nestedJson.encodeToByteArray()))
         assertNull(nestedPreview.error)
         assertEquals("[2,4,6,8]", nestedPreview.formatAsXcas())
+
+        val tensor3dJson = """[[[1,2],[3,4]],[[5,6],[7,8]]]"""
+        val tensor3d = DataImportParser.parse(DataImportSource("tensor.json", tensor3dJson.encodeToByteArray()))
+        assertNull(tensor3d.error)
+        assertEquals(4, tensor3d.rowCount)
+        assertEquals(2, tensor3d.colCount)
+        assertEquals(8, tensor3d.elementCount)
+        assertEquals("[[1,2],[3,4],[5,6],[7,8]]", tensor3d.formatAsXcas())
+
+        // Record array where first row has null on a numeric column
+        val sparseRecJson = """[{"a":1,"b":null},{"a":2,"b":5.5}]"""
+        val sparseRec = DataImportParser.parse(DataImportSource("sparse.json", sparseRecJson.encodeToByteArray()))
+        assertNull(sparseRec.error)
+        assertEquals(listOf("a", "b"), sparseRec.columnHeaders)
+        assertEquals("[[1,0],[2,5.5]]", sparseRec.formatAsXcas())
+    }
+
+    @Test
+    fun parsesUtf16BomDelimitedTables() {
+        val tsvText = "x\ty\n1\t2.5\n3\t4\n"
+        val out = ByteArrayOutputStream().apply {
+            write(0xFF)
+            write(0xFE)
+            for (ch in tsvText) {
+                write(ch.code and 0xFF)
+                write((ch.code ushr 8) and 0xFF)
+            }
+        }.toByteArray()
+        val preview = DataImportParser.parse(DataImportSource("excel.txt", out))
+        assertNull(preview.error)
+        assertEquals(DataImportKind.Table, preview.effectiveKind)
+        assertEquals("[[1,2.5],[3,4]]", preview.formatAsXcas())
     }
 
     @Test
@@ -55,11 +87,27 @@ class DataImportParserTest {
         val norm = DataImportParser.parse(source, DataImportOptions(normalizeAudio = true))
         assertNull(norm.error)
         assertEquals(DataImportKind.AudioWav, norm.effectiveKind)
+        assertEquals(16000, norm.sampleRateHz)
         assertEquals("[0,0.5,-1,0.999969]", norm.formatAsXcas())
 
         val raw = DataImportParser.parse(source, DataImportOptions(normalizeAudio = false))
         assertNull(raw.error)
+        assertEquals(16000, raw.sampleRateHz)
         assertEquals("[0,16384,-32768,32767]", raw.formatAsXcas())
+
+        // Long WAV capped by maxItems must truncate linearly without pitch-shifting decimation
+        val longSamples = ShortArray(40) { (it + 1).toShort() }
+        val longWav = buildTestWav16(sampleRate = 44100, channels = 1, samples = longSamples)
+        val truncated = DataImportParser.parse(
+            DataImportSource("clip.wav", longWav),
+            DataImportOptions(normalizeAudio = false, maxItems = 16)
+        )
+        assertNull(truncated.error)
+        assertEquals(44100, truncated.sampleRateHz)
+        assertEquals(16, truncated.elementCount)
+        assertEquals(1.0, truncated.flatValues[0], 0.0)
+        assertEquals(2.0, truncated.flatValues[1], 0.0)
+        assertEquals(16.0, truncated.flatValues[15], 0.0)
     }
 
     @Test

@@ -153,7 +153,27 @@ object GiacEngine {
 
     fun exportVariableData(name: String): ExportedVarData {
         if (!init()) return ExportedVarData(false, emptyList(), "Native backend failed to load")
-        return DataExportCodec.parseExportedVarDataJson(nativeExportVarData(name.trim()))
+        val clean = name.trim()
+        val meta = DataExportCodec.parseExportVarMetaJson(nativeExportVarMeta(clean))
+        if (meta.error != null) {
+            return ExportedVarData(false, emptyList(), meta.error)
+        }
+        if (meta.fastNumeric) {
+            val totalLong = meta.rowCount.toLong() * meta.colCount.toLong()
+            if (totalLong in 1L..1_000_000L) {
+                val flat = nativeExportVarDoubles(clean, totalLong.toInt())
+                if (flat != null && flat.size == totalLong.toInt()) {
+                    return ExportedVarData(
+                        isMatrix = meta.isMatrix,
+                        dims = meta.dims,
+                        flatValues = flat,
+                        flatRowCount = meta.rowCount,
+                        flatColCount = meta.colCount
+                    )
+                }
+            }
+        }
+        return DataExportCodec.parseExportedVarDataJson(nativeExportVarData(clean))
     }
 
     fun plotSampleNullable(
@@ -230,6 +250,8 @@ object GiacEngine {
     private external fun nativeExportSession(): String
     private external fun nativeRestoreSession(archive: String): String
     private external fun nativeExportVarData(name: String): String
+    private external fun nativeExportVarMeta(name: String): String
+    private external fun nativeExportVarDoubles(name: String, count: Int): DoubleArray?
     private external fun nativeSetVarData(
         name: String,
         values: DoubleArray,

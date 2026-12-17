@@ -22,7 +22,8 @@ data class VarInfo(
     val approxText: String = "",
     val bodyText: String = "",
     val bodyAstJson: String = "",
-    val params: List<String> = emptyList()
+    val params: List<String> = emptyList(),
+    val exportable: Boolean = false
 )
 
 data class EngineOpResult(
@@ -46,16 +47,24 @@ object WorkspaceEngineJson {
                             paramsArr.optString(p).trim().takeIf { it.isNotEmpty() }?.let(::add)
                         }
                     }
+                    val kind = VarKind.fromWire(obj.optString("kind", "var"))
+                    val valueText = obj.optString("valueText")
+                    val exportable = if (obj.has("exportable")) {
+                        obj.optBoolean("exportable", false)
+                    } else {
+                        kind == VarKind.Var && valueText.isNotBlank() && !valueText.equals("undef", ignoreCase = true)
+                    }
                     add(
                         VarInfo(
                             name = name,
-                            kind = VarKind.fromWire(obj.optString("kind", "var")),
-                            valueText = obj.optString("valueText"),
+                            kind = kind,
+                            valueText = valueText,
                             astJson = obj.optString("astJson"),
                             approxText = obj.optString("approxText"),
                             bodyText = obj.optString("bodyText"),
                             bodyAstJson = obj.optString("bodyAstJson"),
-                            params = params
+                            params = params,
+                            exportable = exportable
                         )
                     )
                 }

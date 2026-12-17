@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -129,13 +130,11 @@ private fun CalcoraApp(
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateDialogRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
-    var pendingExport by remember { mutableStateOf<Triple<String, ByteArray, Boolean>?>(null) }
 
     val saveDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("*/*")
+        contract = CreateDocumentWithMime()
     ) { uri ->
-        val payload = pendingExport
-        pendingExport = null
+        val payload = PendingExportStore.consume()
         if (uri == null || payload == null) return@rememberLauncherForActivityResult
         val (fileName, bytes, isSession) = payload
         scope.launch {
@@ -155,23 +154,28 @@ private fun CalcoraApp(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val read = readUriDocument(context, uri, maxBytes = 8 * 1024 * 1024)
-            if (read == null) {
-                Toast.makeText(context, context.getString(R.string.session_import_invalid), Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            workbench.importSessionBytesAsync(
-                fileName = read.first,
-                bytes = read.second,
-                defaultTitle = defaultSessionTitle,
-                defaultMode = settings.defaultEvalMode
-            ) { ok, info ->
-                val msg = if (ok) {
-                    context.getString(R.string.session_import_ok, info ?: defaultSessionTitle)
-                } else {
-                    info?.takeIf { it.isNotBlank() } ?: context.getString(R.string.session_import_invalid)
+            when (val read = readUriDocument(context, uri, maxBytes = 16 * 1024 * 1024)) {
+                UriReadOutcome.TooLarge -> {
+                    Toast.makeText(context, context.getString(R.string.data_import_too_large), Toast.LENGTH_SHORT).show()
                 }
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                UriReadOutcome.ReadFailed -> {
+                    Toast.makeText(context, context.getString(R.string.data_import_read_failed), Toast.LENGTH_SHORT).show()
+                }
+                is UriReadOutcome.Ok -> {
+                    workbench.importSessionBytesAsync(
+                        fileName = read.fileName,
+                        bytes = read.bytes,
+                        defaultTitle = defaultSessionTitle,
+                        defaultMode = settings.defaultEvalMode
+                    ) { ok, info ->
+                        val msg = if (ok) {
+                            context.getString(R.string.session_import_ok, info ?: defaultSessionTitle)
+                        } else {
+                            info?.takeIf { it.isNotBlank() } ?: context.getString(R.string.session_import_invalid)
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }
     }
@@ -181,15 +185,20 @@ private fun CalcoraApp(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val read = readUriDocument(context, uri, maxBytes = 24 * 1024 * 1024)
-            if (read == null) {
-                Toast.makeText(context, context.getString(R.string.data_import_too_large), Toast.LENGTH_SHORT).show()
-                return@launch
+            when (val read = readUriDocument(context, uri, maxBytes = 48 * 1024 * 1024)) {
+                UriReadOutcome.TooLarge -> {
+                    Toast.makeText(context, context.getString(R.string.data_import_too_large), Toast.LENGTH_SHORT).show()
+                }
+                UriReadOutcome.ReadFailed -> {
+                    Toast.makeText(context, context.getString(R.string.data_import_read_failed), Toast.LENGTH_SHORT).show()
+                }
+                is UriReadOutcome.Ok -> {
+                    workbench.dataImportRequest = DataImportSource(
+                        fileName = read.fileName ?: "data.bin",
+                        bytes = read.bytes
+                    )
+                }
             }
-            workbench.dataImportRequest = DataImportSource(
-                fileName = read.first ?: "data.bin",
-                bytes = read.second
-            )
         }
     }
 
@@ -320,16 +329,16 @@ private fun CalcoraApp(
                         if (exported == null) {
                             Toast.makeText(context, context.getString(R.string.session_export_failed), Toast.LENGTH_SHORT).show()
                         } else {
-                            pendingExport = Triple(exported.first, exported.second, true)
-                            saveDocumentLauncher.launch(exported.first)
+                            PendingExportStore.set(exported.first, exported.second, isSession = true)
+                            saveDocumentLauncher.launch(exported.first to "application/octet-stream")
                         }
                     }
                 },
                 onImportSession = { importLauncher.launch(arrayOf("*/*")) },
                 onImportData = { dataImportLauncher.launch(arrayOf("*/*")) },
-                onExportData = { fileName, _, bytes ->
-                    pendingExport = Triple(fileName, bytes, false)
-                    saveDocumentLauncher.launch(fileName)
+                onExportData = { fileName, mimeType, bytes ->
+                    PendingExportStore.set(fileName, bytes, isSession = false)
+                    saveDocumentLauncher.launch(fileName to mimeType)
                 }
             )
             updateDialogRelease?.let { release ->
@@ -414,32 +423,82 @@ private fun AdaptiveNavigationScaffold(
     }
 }
 
+private object PendingExportStore {
+    @Volatile
+    private var pending: Triple<String, ByteArray, Boolean>? = null
+
+    fun set(fileName: String, bytes: ByteArray, isSession: Boolean) {
+        pending = Triple(fileName, bytes, isSession)
+    }
+
+    fun consume(): Triple<String, ByteArray, Boolean>? {
+        val current = pending
+        pending = null
+        return current
+    }
+}
+
+private class CreateDocumentWithMime : ActivityResultContract<Pair<String, String>, Uri?>() {
+    override fun createIntent(context: Context, input: Pair<String, String>): Intent =
+        Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(input.second.ifBlank { "application/octet-stream" })
+            .putExtra(Intent.EXTRA_TITLE, input.first)
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
+        if (resultCode == android.app.Activity.RESULT_OK) intent?.data else null
+}
+
+private sealed interface UriReadOutcome {
+    data class Ok(val fileName: String?, val bytes: ByteArray) : UriReadOutcome
+    data object TooLarge : UriReadOutcome
+    data object ReadFailed : UriReadOutcome
+}
+
 private suspend fun readUriDocument(
     context: Context,
     uri: Uri,
     maxBytes: Int
-): Pair<String?, ByteArray>? = withContext(Dispatchers.IO) {
+): UriReadOutcome = withContext(Dispatchers.IO) {
+    var displayName: String? = null
+    var declaredSize: Long? = null
     runCatching {
-        val displayName = context.contentResolver.query(
-            uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+        context.contentResolver.query(
+            uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null
         )?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
+            if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                    displayName = cursor.getString(nameIdx)
+                }
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                    declaredSize = cursor.getLong(sizeIdx)
+                }
+            }
         }
+    }
+    if (declaredSize != null && declaredSize!! > maxBytes.toLong()) {
+        return@withContext UriReadOutcome.TooLarge
+    }
+    runCatching {
+        val initialCap = (declaredSize?.toInt()?.coerceIn(1024, maxBytes) ?: 16 * 1024)
         val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-            val out = java.io.ByteArrayOutputStream()
+            val out = java.io.ByteArrayOutputStream(initialCap)
             val buf = ByteArray(16 * 1024)
             var total = 0
             while (true) {
                 val read = input.read(buf)
-                if (read <= 0) break
+                if (read < 0) break
+                if (read == 0) continue
                 total += read
-                if (total > maxBytes) error("File too large")
+                if (total > maxBytes) return@withContext UriReadOutcome.TooLarge
                 out.write(buf, 0, read)
             }
             out.toByteArray()
-        } ?: error("Cannot open input stream")
-        displayName to bytes
-    }.getOrNull()
+        } ?: return@withContext UriReadOutcome.ReadFailed
+        UriReadOutcome.Ok(displayName, bytes)
+    }.getOrDefault(UriReadOutcome.ReadFailed)
 }
 
 private suspend fun writeUriDocument(
@@ -448,9 +507,12 @@ private suspend fun writeUriDocument(
     bytes: ByteArray
 ): Boolean = withContext(Dispatchers.IO) {
     runCatching {
-        context.contentResolver.openOutputStream(uri)?.use { stream ->
-            stream.write(bytes)
-            stream.flush()
-        } ?: error("Cannot open output stream")
+        val stream = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+            ?: context.contentResolver.openOutputStream(uri)
+            ?: error("Cannot open output stream")
+        stream.use { out ->
+            out.write(bytes)
+            out.flush()
+        }
     }.isSuccess
 }

@@ -1,7 +1,9 @@
 package dev.libchara.calcora.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DataExportCodecTest {
@@ -41,8 +43,52 @@ class DataExportCodecTest {
 
         val list = ExportedVarData(isMatrix = false, rows = listOf(listOf(10.0, -5.0, 3.5)))
         val csvList = DataExportCodec.encode("L", list, DataExportOptions(format = DataExportFormat.Csv))
+        assertEquals("10,-5,3.5\n", csvList.bytes.decodeToString())
+        val tsvList = DataExportCodec.encode("L", list, DataExportOptions(format = DataExportFormat.Tsv))
+        assertEquals("10\t-5\t3.5\n", tsvList.bytes.decodeToString())
+        val colCsvList = DataExportCodec.encode(
+            "L",
+            list,
+            DataExportOptions(format = DataExportFormat.Csv, listOrientation = ExportListOrientation.Column)
+        )
+        assertEquals("10\n-5\n3.5\n", colCsvList.bytes.decodeToString())
+
         val reimportedList = DataImportParser.parse(DataImportSource(csvList.fileName, csvList.bytes))
         assertEquals("[10,-5,3.5]", reimportedList.formatAsXcas())
+    }
+
+    @Test
+    fun exportsMultidimensionalTensorsTextDataAndRaggedWavSafely() {
+        val tensorJson = """{"isMatrix":true,"dims":[2,2,2],"rows":[[1,2],[3,4],[5,6],[7,8]]}"""
+        val tensor = DataExportCodec.parseExportedVarDataJson(tensorJson)
+        assertNull(tensor.error)
+        assertEquals(listOf(2, 2, 2), tensor.dims)
+        val jsonOut = DataExportCodec.encode("T", tensor, DataExportOptions(format = DataExportFormat.Json))
+        assertEquals("[[[1,2],[3,4]],[[5,6],[7,8]]]", jsonOut.bytes.decodeToString())
+        assertTrue(jsonOut.summary.contains("Tensor 2×2×2"))
+
+        val textJson = """{"isMatrix":true,"textRows":[["k","note"],["a","hello, \"world\""]]}"""
+        val textData = DataExportCodec.parseExportedVarDataJson(textJson)
+        assertNull(textData.error)
+        assertTrue(textData.isTextOnly)
+        val csvText = DataExportCodec.encode("S", textData, DataExportOptions(format = DataExportFormat.Csv))
+        assertEquals("k,note\na,\"hello, \"\"world\"\"\"\n", csvText.bytes.decodeToString())
+        val jsonText = DataExportCodec.encode("S", textData, DataExportOptions(format = DataExportFormat.Json))
+        assertEquals("""[["k","note"],["a","hello, \"world\""]]""", jsonText.bytes.decodeToString())
+        val wavTextErr = DataExportCodec.encode("S", textData, DataExportOptions(format = DataExportFormat.AudioWav))
+        assertNotNull(wavTextErr.error)
+
+        // Ragged rows must not throw IndexOutOfBoundsException in WAV encoding
+        val ragged = ExportedVarData(isMatrix = true, rows = listOf(listOf(0.5, -0.5), listOf(0.25)))
+        val wavOut = DataExportCodec.encode("R", ragged, DataExportOptions(format = DataExportFormat.AudioWav))
+        assertNull(wavOut.error)
+
+        // Fast preview avoids full buffer allocation on >16384 items
+        val large = ExportedVarData(isMatrix = false, rows = listOf(List(20_000) { it.toDouble() }))
+        val preview = DataExportCodec.encodePreview("big", large, DataExportOptions(format = DataExportFormat.Csv))
+        assertNull(preview.error)
+        assertEquals(0, preview.bytes.size)
+        assertTrue(preview.previewText.isNotBlank())
     }
 
     @Test

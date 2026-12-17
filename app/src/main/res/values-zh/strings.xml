@@ -199,11 +199,15 @@
     <string name="data_import_normalize_audio">归一化到 [-1, 1]</string>
     <string name="data_import_skip_header">跳过表头</string>
     <string name="data_import_preview">解析预览</string>
-    <string name="data_import_too_large">文件超过 24 MB 限制</string>
+    <string name="data_import_too_large">文件超过 48 MB 限制</string>
+    <string name="data_import_read_failed">无法读取所选文件</string>
     <string name="data_import_action">导入</string>
     <string name="vars_export_data">导出</string>
-    <string name="data_export_title">导出列表 / 矩阵数据</string>
+    <string name="data_export_title">导出变量数据</string>
     <string name="data_export_format">导出格式</string>
+    <string name="data_export_list_layout">列表排版</string>
+    <string name="data_export_list_row">横向单行</string>
+    <string name="data_export_list_column">纵向单列</string>
     <string name="data_export_wav_rate">采样率</string>
     <string name="data_export_wav_encoding">采样编码</string>
     <string name="data_export_wav_normalized">输入范围为 [-1, 1]</string>

@@ -269,4 +269,32 @@ class MathEditorDocumentTest {
         val restoredSqrt = MathEditorState.fromMathNode(sqrtNode)
         assertEquals("sqrt(x+1)", restoredSqrt.toGiac())
     }
+
+    @Test
+    fun matrixExpandsWithBracketsAndCommasWhileNestedCallsKeepCommas() {
+        var doc = MathEditorState()
+            .insertTemplate(MathTemplate.Matrix2x2)
+            .insertText("1")
+            .insertText(",") // adds 3rd col and moves into (0, 2)? Wait: (0,0) -> (0,1)! Let's move to col 1 or test adding col at col 1
+        // After Matrix2x2, cursor is at (0, 0). Typing ',' inserts a col at index 1 and moves there.
+        val matAfterComma = doc.root.items.single() as EditItem.Matrix
+        assertEquals(2, matAfterComma.rows.size)
+        assertEquals(3, matAfterComma.rows[0].size)
+
+        doc = doc.insertText("2").insertText("[") // adds row below and moves to (1, 0)
+        val matAfterBracket = doc.root.items.single() as EditItem.Matrix
+        assertEquals(3, matAfterBracket.rows.size)
+        assertEquals(3, matAfterBracket.rows[0].size)
+
+        // Nested parens inside matrix cell preserve comma as argument separator
+        doc = doc.insertText("f").insertText("(").insertText("x").insertText(",").insertText("y").insertText(")")
+        val matNested = doc.root.items.single() as EditItem.Matrix
+        assertEquals(3, matNested.rows.size)
+        assertEquals(3, matNested.rows[0].size)
+
+        // Closing ']' from direct matrix cell exits the matrix
+        doc = doc.insertText("]").insertText("+").insertText("5")
+        assertFalse(doc.isInsideMatrix())
+        assertTrue(doc.toGiac().endsWith("+5"))
+    }
 }

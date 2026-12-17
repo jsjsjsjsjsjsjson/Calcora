@@ -210,8 +210,8 @@ object XcasSessionArchiveCodec {
 
     fun suggestedExportFileName(title: String): String {
         val base = title.trim()
-            .replace(Regex("[^A-Za-z0-9._\\-\\u4E00-\\u9FFF ]"), "_")
-            .trim()
+            .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
+            .trim('_', '.')
             .ifEmpty { "calcora_session" }
         return "$base.cas"
     }
@@ -233,16 +233,30 @@ object XcasSessionArchiveCodec {
     ): ImportedSessionPayload? {
         if (bytes.isEmpty()) return null
         val derivedTitle = deriveTitle(fileName, fallbackTitle)
-        val headerBytes = ARCHIVE_HEADER.encodeToByteArray()
-        if (bytes.size >= headerBytes.size && headerBytes.indices.all { bytes[it] == headerBytes[it] }) {
+        val rawBytes = if (bytes.size >= 3 &&
+            bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()
+        ) {
+            bytes.copyOfRange(3, bytes.size)
+        } else bytes
+        val headerLf = ARCHIVE_HEADER.encodeToByteArray()
+        val headerCrLf = "giac archive\r\n".encodeToByteArray()
+        if (rawBytes.size >= headerLf.size && headerLf.indices.all { rawBytes[it] == headerLf[it] }) {
             return ImportedSessionPayload(
                 title = derivedTitle,
                 evalMode = defaultMode,
-                giacArchive = B64_PREFIX + encodeBase64(bytes)
+                giacArchive = B64_PREFIX + encodeBase64(rawBytes)
+            )
+        }
+        if (rawBytes.size >= headerCrLf.size && headerCrLf.indices.all { rawBytes[it] == headerCrLf[it] }) {
+            val normalized = headerLf + rawBytes.copyOfRange(headerCrLf.size, rawBytes.size)
+            return ImportedSessionPayload(
+                title = derivedTitle,
+                evalMode = defaultMode,
+                giacArchive = B64_PREFIX + encodeBase64(normalized)
             )
         }
 
-        val text = runCatching { bytes.decodeToString() }.getOrNull()?.trim() ?: return null
+        val text = runCatching { rawBytes.decodeToString() }.getOrNull()?.trim() ?: return null
         if (text.startsWith(B64_PREFIX)) {
             return ImportedSessionPayload(
                 title = derivedTitle,

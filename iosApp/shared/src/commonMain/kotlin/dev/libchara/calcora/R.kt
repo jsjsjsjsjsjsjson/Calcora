@@ -37,6 +37,9 @@ object R {
         val data_export_action = Res.string.data_export_action
         val data_export_failed = Res.string.data_export_failed
         val data_export_format = Res.string.data_export_format
+        val data_export_list_column = Res.string.data_export_list_column
+        val data_export_list_layout = Res.string.data_export_list_layout
+        val data_export_list_row = Res.string.data_export_list_row
         val data_export_ok = Res.string.data_export_ok
         val data_export_preview = Res.string.data_export_preview
         val data_export_title = Res.string.data_export_title
@@ -56,6 +59,7 @@ object R {
         val data_import_max_items = Res.string.data_import_max_items
         val data_import_normalize_audio = Res.string.data_import_normalize_audio
         val data_import_preview = Res.string.data_import_preview
+        val data_import_read_failed = Res.string.data_import_read_failed
         val data_import_shape = Res.string.data_import_shape
         val data_import_shape_auto = Res.string.data_import_shape_auto
         val data_import_shape_list = Res.string.data_import_shape_list

@@ -2020,6 +2020,7 @@ std::string inspect_variables_json() {
 
         const giac::gen &val = kv.second;
         std::string kind = "var";
+        bool exportable = false;
         std::string valueText;
         std::string astJson;
         std::string approxText;
@@ -2061,6 +2062,7 @@ std::string inspect_variables_json() {
                 valueText = val.print(giac_context);
                 if (valueText.size() > 160) valueText = valueText.substr(0, 160) + "...";
             } else {
+                exportable = !giac::is_undef(val);
                 const bool smallEnoughForAst = count_gen_nodes(val, 513) <= 512;
                 valueText = format_gen_safe_preview(val, giac_context, 2000);
                 if (smallEnoughForAst && valueText.size() <= 2000) {
@@ -2087,7 +2089,8 @@ std::string inspect_variables_json() {
         first = false;
         out << "{\"name\":\"" << json_escape(name)
             << "\",\"kind\":\"" << kind
-            << "\",\"valueText\":\"" << json_escape(valueText)
+            << "\",\"exportable\":" << (exportable ? "true" : "false")
+            << ",\"valueText\":\"" << json_escape(valueText)
             << "\",\"astJson\":\"" << json_escape(astJson)
             << "\",\"approxText\":\"" << json_escape(approxText)
             << "\",\"bodyText\":\"" << json_escape(bodyText)
@@ -2286,6 +2289,188 @@ static void append_export_number(std::ostringstream &out, double d) {
     out << std::setprecision(15) << d;
 }
 
+static giac::gen unwrap_export_gen(const giac::gen &g, giac::context *ctx, int depth = 0) {
+    if (depth > 8) return g;
+    giac::gen cur = g;
+    if (cur.type == giac::_SYMB && cur._SYMBptr) {
+        giac::gen ev = giac::eval(cur, 1, ctx);
+        if (!giac::is_undef(ev)) {
+            cur = ev;
+        }
+        if (cur.is_symb_of_sommet(giac::at_matrix) && cur._SYMBptr) {
+            return unwrap_export_gen(cur._SYMBptr->feuille, ctx, depth + 1);
+        }
+    }
+    return cur;
+}
+
+static bool detect_uniform_tensor_dims_impl(
+    const giac::gen &g,
+    giac::context *ctx,
+    std::vector<int> &dims,
+    int depth
+) {
+    if (depth > 16) return false;
+    giac::gen cur = unwrap_export_gen(g, ctx, 0);
+    if (cur.type != giac::_VECT || !cur._VECTptr) {
+        return depth > 0;
+    }
+    const giac::vecteur &v = *cur._VECTptr;
+    if (v.empty()) return false;
+    std::vector<int> firstChildDims;
+    if (!detect_uniform_tensor_dims_impl(v[0], ctx, firstChildDims, depth + 1)) {
+        return false;
+    }
+    for (size_t i = 1; i < v.size(); ++i) {
+        std::vector<int> childDims;
+        if (!detect_uniform_tensor_dims_impl(v[i], ctx, childDims, depth + 1)) {
+            return false;
+        }
+        if (childDims != firstChildDims) {
+            return false;
+        }
+    }
+    dims.clear();
+    dims.push_back(static_cast<int>(v.size()));
+    dims.insert(dims.end(), firstChildDims.begin(), firstChildDims.end());
+    return true;
+}
+
+static constexpr size_t kMaxExportElements = 1000000;
+
+static bool collect_numeric_rows(
+    const giac::gen &g,
+    giac::context *ctx,
+    std::vector<std::vector<double>> &rows,
+    bool &isMatrix,
+    size_t &elementCount,
+    bool &tooLarge,
+    int depth = 0
+) {
+    if (depth > 16 || tooLarge) return false;
+    giac::gen cur = unwrap_export_gen(g, ctx);
+    if (cur.type == giac::_VECT && cur._VECTptr) {
+        const giac::vecteur &v = *cur._VECTptr;
+        if (v.empty()) {
+            if (depth == 0) return false;
+            return true;
+        }
+        bool hasSubVect = false;
+        std::vector<giac::gen> unwrappedChildren;
+        unwrappedChildren.reserve(v.size());
+        for (const auto &item : v) {
+            giac::gen u = unwrap_export_gen(item, ctx);
+            if (u.type == giac::_VECT) hasSubVect = true;
+            unwrappedChildren.push_back(std::move(u));
+        }
+        if (!hasSubVect) {
+            if (elementCount + unwrappedChildren.size() > kMaxExportElements) {
+                tooLarge = true;
+                return false;
+            }
+            std::vector<double> row;
+            row.reserve(unwrappedChildren.size());
+            for (const auto &item : unwrappedChildren) {
+                double d = 0.0;
+                if (!gen_to_export_double(item, ctx, d)) return false;
+                row.push_back(d);
+            }
+            elementCount += row.size();
+            rows.push_back(std::move(row));
+            return true;
+        }
+        isMatrix = true;
+        for (const auto &sub : unwrappedChildren) {
+            if (!collect_numeric_rows(sub, ctx, rows, isMatrix, elementCount, tooLarge, depth + 1)) {
+                return false;
+            }
+        }
+        return !rows.empty();
+    }
+    if (elementCount + 1 > kMaxExportElements) {
+        tooLarge = true;
+        return false;
+    }
+    double d = 0.0;
+    if (!gen_to_export_double(cur, ctx, d)) return false;
+    elementCount += 1;
+    rows.push_back({d});
+    return true;
+}
+
+static std::string gen_to_export_text(const giac::gen &g, giac::context *ctx) {
+    if (g.type == giac::_STRNG && g._STRNGptr) {
+        return *g._STRNGptr;
+    }
+    return g.print(ctx);
+}
+
+static bool collect_text_rows(
+    const giac::gen &g,
+    giac::context *ctx,
+    std::vector<std::vector<std::string>> &rows,
+    bool &isMatrix,
+    size_t &elementCount,
+    bool &tooLarge,
+    int depth = 0
+) {
+    if (depth > 16 || tooLarge) return false;
+    giac::gen cur = unwrap_export_gen(g, ctx);
+    if (cur.type == giac::_VECT && cur._VECTptr) {
+        const giac::vecteur &v = *cur._VECTptr;
+        if (v.empty()) {
+            if (depth == 0) return false;
+            return true;
+        }
+        bool hasSubVect = false;
+        std::vector<giac::gen> unwrappedChildren;
+        unwrappedChildren.reserve(v.size());
+        for (const auto &item : v) {
+            giac::gen u = unwrap_export_gen(item, ctx);
+            if (u.type == giac::_VECT) hasSubVect = true;
+            unwrappedChildren.push_back(std::move(u));
+        }
+        if (!hasSubVect) {
+            if (elementCount + unwrappedChildren.size() > kMaxExportElements) {
+                tooLarge = true;
+                return false;
+            }
+            std::vector<std::string> row;
+            row.reserve(unwrappedChildren.size());
+            for (const auto &item : unwrappedChildren) {
+                row.push_back(gen_to_export_text(item, ctx));
+            }
+            elementCount += row.size();
+            rows.push_back(std::move(row));
+            return true;
+        }
+        isMatrix = true;
+        for (const auto &sub : unwrappedChildren) {
+            if (!collect_text_rows(sub, ctx, rows, isMatrix, elementCount, tooLarge, depth + 1)) {
+                return false;
+            }
+        }
+        return !rows.empty();
+    }
+    if (elementCount + 1 > kMaxExportElements) {
+        tooLarge = true;
+        return false;
+    }
+    elementCount += 1;
+    rows.push_back({gen_to_export_text(cur, ctx)});
+    return true;
+}
+
+static void append_dims_json(std::ostringstream &out, const std::vector<int> &dims) {
+    if (dims.empty()) return;
+    out << ",\"dims\":[";
+    for (size_t i = 0; i < dims.size(); ++i) {
+        if (i > 0) out << ",";
+        out << dims[i];
+    }
+    out << "]";
+}
+
 std::string export_variable_data_json(const std::string &name) {
     ensure_giac();
     std::string symName = trim(name);
@@ -2296,54 +2481,203 @@ std::string export_variable_data_json(const std::string &name) {
     if (it == giac_context->tabptr->end()) {
         return "{\"error\":\"Variable not found\"}";
     }
-    const giac::gen &val = it->second;
-    std::ostringstream out;
-    if (val.type == giac::_VECT && val._VECTptr) {
-        const giac::vecteur &v = *val._VECTptr;
-        if (v.empty()) {
-            return "{\"error\":\"Variable is empty\"}";
+    giac::gen resolved = unwrap_export_gen(it->second, giac_context);
+    if (giac::is_undef(resolved)) {
+        return "{\"error\":\"Variable is undefined\"}";
+    }
+    if (resolved.type == giac::_VECT && (!resolved._VECTptr || resolved._VECTptr->empty())) {
+        return "{\"error\":\"Variable is empty\"}";
+    }
+
+    std::vector<int> dims;
+    detect_uniform_tensor_dims_impl(resolved, giac_context, dims, 0);
+
+    std::vector<std::vector<double>> numRows;
+    bool isMatrix = false;
+    size_t numElements = 0;
+    bool tooLarge = false;
+    if (collect_numeric_rows(resolved, giac_context, numRows, isMatrix, numElements, tooLarge) && !numRows.empty()) {
+        std::ostringstream out;
+        out << "{\"isMatrix\":" << (isMatrix ? "true" : "false");
+        append_dims_json(out, dims);
+        out << ",\"rows\":[";
+        for (size_t r = 0; r < numRows.size(); ++r) {
+            if (r > 0) out << ",";
+            out << "[";
+            for (size_t c = 0; c < numRows[r].size(); ++c) {
+                if (c > 0) out << ",";
+                append_export_number(out, numRows[r][c]);
+            }
+            out << "]";
         }
-        if (giac::ckmatrix(v)) {
-            out << "{\"isMatrix\":true,\"rows\":[";
-            for (size_t r = 0; r < v.size(); ++r) {
-                if (r > 0) out << ",";
-                out << "[";
-                if (v[r].type == giac::_VECT && v[r]._VECTptr) {
-                    const giac::vecteur &row = *v[r]._VECTptr;
-                    for (size_t c = 0; c < row.size(); ++c) {
-                        if (c > 0) out << ",";
-                        double d = 0.0;
-                        if (!gen_to_export_double(row[c], giac_context, d)) {
-                            return "{\"error\":\"Matrix contains non-numeric elements\"}";
-                        }
-                        append_export_number(out, d);
-                    }
+        out << "]}";
+        return out.str();
+    }
+    if (tooLarge) {
+        return "{\"error\":\"Variable exceeds 1,000,000 exportable elements\"}";
+    }
+
+    std::vector<std::vector<std::string>> textRows;
+    bool textIsMatrix = false;
+    size_t textElements = 0;
+    bool textTooLarge = false;
+    if (collect_text_rows(resolved, giac_context, textRows, textIsMatrix, textElements, textTooLarge) && !textRows.empty()) {
+        std::ostringstream out;
+        out << "{\"isMatrix\":" << (textIsMatrix ? "true" : "false");
+        append_dims_json(out, dims);
+        out << ",\"textRows\":[";
+        for (size_t r = 0; r < textRows.size(); ++r) {
+            if (r > 0) out << ",";
+            out << "[";
+            for (size_t c = 0; c < textRows[r].size(); ++c) {
+                if (c > 0) out << ",";
+                out << "\"" << json_escape(textRows[r][c]) << "\"";
+            }
+            out << "]";
+        }
+        out << "]}";
+        return out.str();
+    }
+    if (textTooLarge) {
+        return "{\"error\":\"Variable exceeds 1,000,000 exportable elements\"}";
+    }
+
+    return "{\"error\":\"Variable contains no exportable values\"}";
+}
+
+static bool fill_numeric_flat_buffer(
+    const giac::gen &g,
+    giac::context *ctx,
+    double *outValues,
+    size_t maxCount,
+    size_t &writeIdx,
+    int depth = 0
+) {
+    if (depth > 16) return false;
+    giac::gen cur = unwrap_export_gen(g, ctx);
+    if (cur.type == giac::_VECT && cur._VECTptr) {
+        for (const auto &item : *cur._VECTptr) {
+            if (!fill_numeric_flat_buffer(item, ctx, outValues, maxCount, writeIdx, depth + 1)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (writeIdx >= maxCount) return false;
+    double d = 0.0;
+    if (!gen_to_export_double(cur, ctx, d)) return false;
+    outValues[writeIdx++] = d;
+    return true;
+}
+
+static bool check_rectangular_numeric_meta(
+    const giac::gen &g,
+    giac::context *ctx,
+    const std::vector<int> &dims,
+    bool &outIsMatrix,
+    size_t &outRows,
+    size_t &outCols,
+    bool &tooLarge,
+    int depth = 0
+) {
+    if (depth > 16 || tooLarge) return false;
+    giac::gen cur = unwrap_export_gen(g, ctx);
+    if (cur.type == giac::_VECT && cur._VECTptr) {
+        if (dims.empty()) return false;
+        size_t total = 1;
+        for (int d : dims) {
+            if (d <= 0) return false;
+            total *= static_cast<size_t>(d);
+            if (total > kMaxExportElements) {
+                tooLarge = true;
+                return false;
+            }
+        }
+        outIsMatrix = dims.size() >= 2;
+        if (dims.size() == 1) {
+            outRows = 1;
+            outCols = static_cast<size_t>(dims[0]);
+        } else {
+            outCols = static_cast<size_t>(dims.back());
+            outRows = total / outCols;
+        }
+        // Quick scan ensuring all leaves are finite numeric values
+        std::vector<giac::gen> stack;
+        stack.push_back(cur);
+        while (!stack.empty()) {
+            giac::gen top = std::move(stack.back());
+            stack.pop_back();
+            giac::gen u = unwrap_export_gen(top, ctx);
+            if (u.type == giac::_VECT && u._VECTptr) {
+                for (const auto &child : *u._VECTptr) {
+                    stack.push_back(child);
                 }
-                out << "]";
+            } else {
+                double d = 0.0;
+                if (!gen_to_export_double(u, ctx, d)) return false;
             }
-            out << "]}";
-            return out.str();
         }
-        out << "{\"isMatrix\":false,\"rows\":[[";
-        for (size_t i = 0; i < v.size(); ++i) {
-            if (i > 0) out << ",";
-            double d = 0.0;
-            if (!gen_to_export_double(v[i], giac_context, d)) {
-                return "{\"error\":\"List contains non-numeric elements\"}";
-            }
-            append_export_number(out, d);
-        }
-        out << "]]}";
+        return true;
+    }
+    double d = 0.0;
+    if (!gen_to_export_double(cur, ctx, d)) return false;
+    outIsMatrix = false;
+    outRows = 1;
+    outCols = 1;
+    return true;
+}
+
+std::string export_variable_meta_json(const std::string &name) {
+    ensure_giac();
+    std::string symName = trim(name);
+    if (symName.empty() || !giac_context || !giac_context->tabptr) {
+        return "{\"error\":\"Variable not found\"}";
+    }
+    auto it = giac_context->tabptr->find(symName.c_str());
+    if (it == giac_context->tabptr->end()) {
+        return "{\"error\":\"Variable not found\"}";
+    }
+    giac::gen resolved = unwrap_export_gen(it->second, giac_context);
+    if (giac::is_undef(resolved)) {
+        return "{\"error\":\"Variable is undefined\"}";
+    }
+    if (resolved.type == giac::_VECT && (!resolved._VECTptr || resolved._VECTptr->empty())) {
+        return "{\"error\":\"Variable is empty\"}";
+    }
+    std::vector<int> dims;
+    detect_uniform_tensor_dims_impl(resolved, giac_context, dims, 0);
+    bool isMatrix = false;
+    size_t rows = 0;
+    size_t cols = 0;
+    bool tooLarge = false;
+    if (check_rectangular_numeric_meta(resolved, giac_context, dims, isMatrix, rows, cols, tooLarge)) {
+        std::ostringstream out;
+        out << "{\"fastNumeric\":true,\"isMatrix\":" << (isMatrix ? "true" : "false")
+            << ",\"rowCount\":" << rows
+            << ",\"colCount\":" << cols;
+        append_dims_json(out, dims);
+        out << "}";
         return out.str();
     }
-    double singleVal = 0.0;
-    if (gen_to_export_double(val, giac_context, singleVal)) {
-        out << "{\"isMatrix\":false,\"rows\":[[";
-        append_export_number(out, singleVal);
-        out << "]]}";
-        return out.str();
+    if (tooLarge) {
+        return "{\"error\":\"Variable exceeds 1,000,000 exportable elements\"}";
     }
-    return "{\"error\":\"Variable is not a numeric list or matrix\"}";
+    return "{\"fastNumeric\":false}";
+}
+
+int export_variable_doubles_impl(const std::string &name, double *outValues, int maxCount) {
+    ensure_giac();
+    if (!outValues || maxCount <= 0) return -1;
+    std::string symName = trim(name);
+    if (symName.empty() || !giac_context || !giac_context->tabptr) return -1;
+    auto it = giac_context->tabptr->find(symName.c_str());
+    if (it == giac_context->tabptr->end()) return -1;
+    giac::gen resolved = unwrap_export_gen(it->second, giac_context);
+    size_t writeIdx = 0;
+    if (!fill_numeric_flat_buffer(resolved, giac_context, outValues, static_cast<size_t>(maxCount), writeIdx)) {
+        return -1;
+    }
+    return static_cast<int>(writeIdx);
 }
 
 constexpr const char *kBase64Prefix = "GIAC_B64:";
@@ -2455,6 +2789,8 @@ std::string purge_variable_json(const std::string &) { return status_json(false,
 std::string export_session_archive() { return ""; }
 std::string restore_session_json(const std::string &) { return status_json(true); }
 std::string export_variable_data_json(const std::string &) { return "{\"error\":\"Giac unavailable\"}"; }
+std::string export_variable_meta_json(const std::string &) { return "{\"error\":\"Giac unavailable\"}"; }
+int export_variable_doubles_impl(const std::string &, double *, int) { return -1; }
 std::string set_variable_data_json(const std::string &, const double *, int, int, bool) { return status_json(false, "Giac unavailable"); }
 #endif
 
@@ -2499,6 +2835,16 @@ extern "C" const char *calcora_engine_restore_session(const char *archive) {
 extern "C" const char *calcora_engine_export_var_data(const char *name) {
     std::lock_guard<std::mutex> lock(engine_mutex);
     return keep_c_api_result(export_variable_data_json(name ? name : ""));
+}
+
+extern "C" const char *calcora_engine_export_var_meta(const char *name) {
+    std::lock_guard<std::mutex> lock(engine_mutex);
+    return keep_c_api_result(export_variable_meta_json(name ? name : ""));
+}
+
+extern "C" int calcora_engine_export_var_doubles(const char *name, double *out_values, int max_count) {
+    std::lock_guard<std::mutex> lock(engine_mutex);
+    return export_variable_doubles_impl(name ? name : "", out_values, max_count);
 }
 
 extern "C" const char *calcora_engine_set_var_data(
@@ -2678,6 +3024,28 @@ Java_dev_libchara_calcora_engine_GiacEngine_nativeRestoreSession(JNIEnv *env, jo
 extern "C" JNIEXPORT jstring JNICALL
 Java_dev_libchara_calcora_engine_GiacEngine_nativeExportVarData(JNIEnv *env, jobject, jstring name) {
     return string_to_jstring(env, calcora_engine_export_var_data(jstring_to_string(env, name).c_str()));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_libchara_calcora_engine_GiacEngine_nativeExportVarMeta(JNIEnv *env, jobject, jstring name) {
+    return string_to_jstring(env, calcora_engine_export_var_meta(jstring_to_string(env, name).c_str()));
+}
+
+extern "C" JNIEXPORT jdoubleArray JNICALL
+Java_dev_libchara_calcora_engine_GiacEngine_nativeExportVarDoubles(JNIEnv *env, jobject, jstring name, jint count) {
+    if (count <= 0) return nullptr;
+    jdoubleArray out = env->NewDoubleArray(count);
+    if (!out) return nullptr;
+    jdouble *ptr = env->GetDoubleArrayElements(out, nullptr);
+    if (!ptr) return nullptr;
+    int written = calcora_engine_export_var_doubles(
+        jstring_to_string(env, name).c_str(),
+        ptr,
+        static_cast<int>(count)
+    );
+    env->ReleaseDoubleArrayElements(out, ptr, 0);
+    if (written <= 0) return nullptr;
+    return out;
 }
 
 extern "C" JNIEXPORT jstring JNICALL

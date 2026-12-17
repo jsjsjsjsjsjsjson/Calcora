@@ -269,7 +269,54 @@ class GiacEngineInstrumentedTest {
         val vars = GiacEngine.inspectVariables()
         val entry = vars.firstOrNull { it.name == "million_vec" }
         assertNotNull(entry)
-        assertTrue(entry!!.valueText.contains("1000000 items"))
+        assertTrue(entry!!.exportable)
+        assertTrue(entry.valueText.contains("1000000 items"))
         assertTrue(entry.valueText.length <= 2100)
+    }
+
+    @Test
+    fun matrixPrefixMultidimensionalAndStringVariablesExportProperly() {
+        assertTrue(GiacEngine.init())
+        GiacEngine.resetSession()
+
+        // matrix(...) creates a _MATRIX__VECT that prints with a "matrix[...]" prefix
+        assertFalse(GiacEngine.evaluate("mp := matrix(2,2,[1,2,3,4])", EvalMode.Exact).isError)
+        assertFalse(GiacEngine.evaluate("t3 := [[[1,2],[3,4]],[[5,6],[7,8]]]", EvalMode.Exact).isError)
+        assertFalse(GiacEngine.evaluate("sl := [\"alpha\",\"beta,gamma\"]", EvalMode.Exact).isError)
+        assertFalse(GiacEngine.evaluate("sm := [[\"k\",\"v\"],[\"pi\",3.14]]", EvalMode.Exact).isError)
+
+        val vars = GiacEngine.inspectVariables().associateBy { it.name }
+        assertTrue(vars["mp"]?.exportable == true)
+        assertTrue(vars["t3"]?.exportable == true)
+        assertTrue(vars["sl"]?.exportable == true)
+        assertTrue(vars["sm"]?.exportable == true)
+
+        val mpData = GiacEngine.exportVariableData("mp")
+        assertNull(mpData.error)
+        assertTrue(mpData.isMatrix)
+        assertEquals(listOf(listOf(1.0, 2.0), listOf(3.0, 4.0)), mpData.rows)
+
+        val t3Data = GiacEngine.exportVariableData("t3")
+        assertNull(t3Data.error)
+        assertTrue(t3Data.isMatrix)
+        assertEquals(listOf(2, 2, 2), t3Data.dims)
+        val t3Json = dev.libchara.calcora.data.DataExportCodec.encode(
+            "t3", t3Data, dev.libchara.calcora.data.DataExportOptions(format = dev.libchara.calcora.data.DataExportFormat.Json)
+        )
+        assertEquals("[[[1,2],[3,4]],[[5,6],[7,8]]]", t3Json.bytes.decodeToString())
+
+        val slData = GiacEngine.exportVariableData("sl")
+        assertNull(slData.error)
+        assertTrue(slData.isTextOnly)
+        val slCsv = dev.libchara.calcora.data.DataExportCodec.encode(
+            "sl", slData, dev.libchara.calcora.data.DataExportOptions(format = dev.libchara.calcora.data.DataExportFormat.Csv)
+        )
+        assertEquals("alpha,\"beta,gamma\"\n", slCsv.bytes.decodeToString())
+
+        val smData = GiacEngine.exportVariableData("sm")
+        assertNull(smData.error)
+        assertTrue(smData.isMatrix)
+        assertTrue(smData.isTextOnly)
+        assertEquals(2, smData.rowCount)
     }
 }
