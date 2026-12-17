@@ -9,8 +9,6 @@ An Android scientific calculator and computer algebra system (CAS) powered by th
 - **Symbolic algebra** — simplification, expansion, factorization, equation solving, limits, differentiation, integration, and more
 - **Arbitrary-precision arithmetic** — exact fractions, big integers, high-precision floating point
 - **2D / 3D plotting** — interactive plots with pinch-to-zoom, drag-to-pan, and 3D rotation
-- **CAS terminal** — direct Xcas/Giac command-line interface with full engine access
-- **Script editor** — write, save, load, and run Xcas scripts with syntax highlighting
 - **Comprehensive help system** — searchable offline reference for all Giac functions with descriptions, related functions, and examples
 - **Smart autocomplete** — function name suggestions while typing
 - **Monet dynamic theming** — colors adapt to your device wallpaper (Android 12+)
