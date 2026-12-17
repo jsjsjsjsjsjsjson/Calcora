@@ -77,9 +77,11 @@ target_compile_definitions(giac_core PRIVATE
         C11_UNORDERED_MAP)
 target_compile_options(giac_core PRIVATE
         $<$<CONFIG:Debug>:-O2>
-        $<$<CONFIG:Release>:-O3>
-        $<$<CONFIG:Release>:-ffunction-sections>
-        $<$<CONFIG:Release>:-fdata-sections>
+        $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-O3>
+        $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-ffast-math>
+        $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-fno-finite-math-only>
+        $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-ffunction-sections>
+        $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-fdata-sections>
         -fPIC
         -fno-strict-aliasing
         -Wno-deprecated
@@ -94,10 +96,12 @@ add_library(calcora SHARED native-lib.cpp)
 
 target_compile_options(calcora PRIVATE
         $<$<CONFIG:Debug>:-O2>
-        $<$<CONFIG:Release>:-O3>
-        $<$<CONFIG:Release>:-ffunction-sections>
-        $<$<CONFIG:Release>:-fdata-sections>)
-target_link_options(calcora PRIVATE $<$<CONFIG:Release>:-Wl,--gc-sections>)
+        $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-O3>
+        $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-ffast-math>
+        $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-fno-finite-math-only>
+        $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-ffunction-sections>
+        $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-fdata-sections>)
+target_link_options(calcora PRIVATE $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-Wl,--gc-sections>)
 target_compile_definitions(calcora PRIVATE
         CALCULATORPLUS_GIAC_SOURCE="${GIAC_SOURCE_DIR}"
         CALCULATORPLUS_WITH_GIAC=1

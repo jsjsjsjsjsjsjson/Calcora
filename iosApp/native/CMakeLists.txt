@@ -61,7 +61,10 @@ add_library(giac_core STATIC ${GIAC_CORE_SOURCES})
 target_include_directories(giac_core PRIVATE ${GIAC_SRC} ${GIAC_SOURCE_DIR} ${LIBTOMMATH_DIR})
 target_compile_definitions(giac_core PRIVATE HAVE_CONFIG_H IN_GIAC IOS OSXIOS GIAC_GENERIC_CONSTANTS C11_UNORDERED_MAP)
 target_compile_options(giac_core PRIVATE
-    -O3 -fPIC -fno-strict-aliasing
+    $<$<CONFIG:Release>:-O3>
+    $<$<CONFIG:Release>:-ffast-math>
+    $<$<CONFIG:Release>:-fno-finite-math-only>
+    -fPIC -fno-strict-aliasing
     -Wno-deprecated -Wno-deprecated-declarations -Wno-unused-parameter
     -Wno-unused-variable -Wno-unused-result -Wno-parentheses -Wno-switch)
 
@@ -71,7 +74,10 @@ target_compile_definitions(calcora_ios PRIVATE
     CALCULATORPLUS_GIAC_SOURCE="${GIAC_SOURCE_DIR}"
     CALCULATORPLUS_WITH_GIAC=1 HAVE_CONFIG_H IN_GIAC IOS OSXIOS GIAC_GENERIC_CONSTANTS C11_UNORDERED_MAP)
 target_compile_options(calcora_ios PRIVATE
-    -O3 -fPIC -fno-strict-aliasing
+    $<$<CONFIG:Release>:-O3>
+    $<$<CONFIG:Release>:-ffast-math>
+    $<$<CONFIG:Release>:-fno-finite-math-only>
+    -fPIC -fno-strict-aliasing
     -Wno-unused-result)
 target_link_libraries(giac_core PUBLIC libtommath)
 target_link_libraries(calcora_ios PUBLIC giac_core libtommath)

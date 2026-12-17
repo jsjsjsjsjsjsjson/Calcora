@@ -16,8 +16,8 @@ android {
         applicationId = "dev.libchara.calcora"
         minSdk = 29
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.4.1"
+        versionCode = 12
+        versionName = "0.4.2"
         buildConfigField("String", "GITHUB_REPO", "\"jsjsjsjsjsjsjson/Calcora\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
