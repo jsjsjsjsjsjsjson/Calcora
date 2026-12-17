@@ -6,14 +6,22 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(GIAC_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../giac-2.1.0")
 set(GIAC_SRC "${GIAC_SOURCE_DIR}/src")
-set(LIBTOMMATH_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/libtommath-1.3.0")
+set(GMP_MPFR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/gmp-mpfr/${ANDROID_ABI}")
+set(GMP_MPFR_INCLUDE_DIR "${GMP_MPFR_DIR}/include")
 
 configure_file("${GIAC_SRC}/config.h.android" "${GIAC_SRC}/config.h" COPYONLY)
 configure_file("${GIAC_SRC}/config.h.android" "${GIAC_SOURCE_DIR}/config.h" COPYONLY)
 
-set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-add_subdirectory("${LIBTOMMATH_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/libtommath")
+add_library(gmp STATIC IMPORTED)
+set_target_properties(gmp PROPERTIES
+        IMPORTED_LOCATION "${GMP_MPFR_DIR}/lib/libgmp.a"
+        INTERFACE_INCLUDE_DIRECTORIES "${GMP_MPFR_INCLUDE_DIR}")
+
+add_library(mpfr STATIC IMPORTED)
+set_target_properties(mpfr PROPERTIES
+        IMPORTED_LOCATION "${GMP_MPFR_DIR}/lib/libmpfr.a"
+        INTERFACE_INCLUDE_DIRECTORIES "${GMP_MPFR_INCLUDE_DIR}"
+        INTERFACE_LINK_LIBRARIES gmp)
 
 set(GIAC_CORE_SOURCES
         ${GIAC_SRC}/input_lexer.cc
@@ -65,10 +73,17 @@ set(GIAC_CORE_SOURCES
         ${GIAC_SRC}/tinymt32.cc
         ${GIAC_SRC}/sha256.c
         ${GIAC_SRC}/first.cc
-        ${GIAC_SRC}/proba.cc)
+        ${GIAC_SRC}/proba.cc
+        ${GIAC_SRC}/lpsolve.cc
+        ${GIAC_SRC}/optimization.cc
+        ${GIAC_SRC}/signalprocessing.cc
+        ${GIAC_SRC}/graphe.cc
+        ${GIAC_SRC}/graphtheory.cc
+        ${GIAC_SRC}/nautywrapper.c
+        ${GIAC_SRC}/markup.cc)
 
 add_library(giac_core STATIC ${GIAC_CORE_SOURCES})
-target_include_directories(giac_core PRIVATE ${GIAC_SRC} ${GIAC_SOURCE_DIR} ${LIBTOMMATH_DIR})
+target_include_directories(giac_core PRIVATE ${GIAC_SRC} ${GIAC_SOURCE_DIR} ${GMP_MPFR_INCLUDE_DIR})
 target_compile_definitions(giac_core PRIVATE
         HAVE_CONFIG_H
         IN_GIAC
@@ -110,7 +125,7 @@ target_compile_definitions(calcora PRIVATE
         __ANDROID__
         GIAC_GENERIC_CONSTANTS
         C11_UNORDERED_MAP)
-target_include_directories(calcora PRIVATE ${GIAC_SRC} ${GIAC_SOURCE_DIR} ${LIBTOMMATH_DIR})
+target_include_directories(calcora PRIVATE ${GIAC_SRC} ${GIAC_SOURCE_DIR} ${GMP_MPFR_INCLUDE_DIR})
 
-target_link_libraries(giac_core PUBLIC libtommath)
-target_link_libraries(calcora giac_core libtommath android log z)
+target_link_libraries(giac_core PUBLIC mpfr gmp)
+target_link_libraries(calcora giac_core mpfr gmp android log z)

@@ -177,7 +177,7 @@
 #define HAVE_LIBM 1
 
 /* Define to 1 if you have the `mpfr' library (-lmpfr). */
-/*#define HAVE_LIBMPFR 1 */
+#define HAVE_LIBMPFR 1
 
 /* Define to 1 if you have the `ntl' library (-lntl). */
 /* #define HAVE_LIBNTL 1 */
@@ -198,7 +198,7 @@
 /* #undef HAVE_LIBRT */
 
 /* Define to 1 if you have the `tommath' library (-ltommath). */
-#define HAVE_LIBTOMMATH 1
+/* #undef HAVE_LIBTOMMATH */
 
 /* Define to 1 if you have the `Xext' library (-lXext). */
 /* #undef HAVE_LIBXEXT */
@@ -237,7 +237,7 @@
 /* #undef HAVE_MMAP */
 
 /* Define to 1 if you have the <mpfr.h> header file. */
-/* #define HAVE_MPFR_H 1 */
+#define HAVE_MPFR_H 1
 
 /* Define to 1 if you have the `mpfr_set_str_raw' function. */
 /* #undef HAVE_MPFR_SET_STR_RAW */
@@ -370,7 +370,7 @@
 /* #undef HAVE_TGETENT */
 
 /* Define to 1 if you have the <tommath.h> header file. */
-#define HAVE_TOMMATH_H 1
+/* #undef HAVE_TOMMATH_H */
 
 /* Define to 1 if you have the `tsearch' function. */
 #define HAVE_TSEARCH 1
@@ -440,7 +440,11 @@
 #define SIZEOF_INT 4
 
 /* The size of `long', as computed by sizeof. */
+#ifdef __LP64__
+#define SIZEOF_LONG 8
+#else
 #define SIZEOF_LONG 4
+#endif
 
 /* The size of `long long', as computed by sizeof. */
 #define SIZEOF_LONG_LONG 8
@@ -464,7 +468,7 @@
 #define UNORDERED_MAP 1
 
 /* Replace GMP by tommath */
-#define USE_GMP_REPLACEMENTS 
+/* #undef USE_GMP_REPLACEMENTS */
 
 /* Version number of package */
 #define VERSION "2.1.0"

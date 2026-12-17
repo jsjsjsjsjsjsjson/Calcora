@@ -13,10 +13,11 @@ The project includes the `giac-2.1.0` source tree and builds selected Giac core 
 
 CalculatorPlus uses AndroidX, Jetpack Compose, and Material 3 libraries through Gradle dependencies. These components are distributed under their respective Android Open Source Project licenses, primarily Apache License 2.0.
 
-## LibTomMath
+## GNU MP (GMP) and GNU MPFR
 
-The Android native Giac build uses LibTomMath 1.3.0 for Giac's `USE_GMP_REPLACEMENTS` path.
+The Android native Giac build links prebuilt static libraries for GMP 6.3.0 and MPFR 4.2.2 (`arm64-v8a`), replacing LibTomMath for full arbitrary-precision integer and floating-point arithmetic.
 
-- Project: LibTomMath
-- Source: `third_party/libtommath-1.3.0`
-- License file: `third_party/libtommath-1.3.0/LICENSE`
+- Projects: GNU Multiple Precision Arithmetic Library (GMP) and GNU MPFR
+- Prebuilt headers & static archives: `third_party/gmp-mpfr/arm64-v8a`
+- Cross-compile script: `scripts/build-android-gmp-mpfr.sh`
+- License files: `third_party/gmp-mpfr/licenses/GMP-COPYING.LESSERv3`, `third_party/gmp-mpfr/licenses/GMP-COPYINGv2`, `third_party/gmp-mpfr/licenses/MPFR-COPYING.LESSER`
